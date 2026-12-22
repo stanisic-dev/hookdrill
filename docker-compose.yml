@@ -1,0 +1,61 @@
+# docker compose up --build   → API :8000, Grafana :3000 (admin/admin), Prometheus :9090, Jaeger :16686
+x-app-env: &app-env
+  TRIAGE_DATABASE_URL: postgresql://triage:triage@postgres:5432/triage
+  TRIAGE_REDIS_URL: redis://redis:6379/0
+  TRIAGE_WEBHOOK_SECRETS: ${TRIAGE_WEBHOOK_SECRETS:-demo:dev-secret-change-me}
+  TRIAGE_LLM_PROVIDER: ${TRIAGE_LLM_PROVIDER:-mock}
+  TRIAGE_LLM_MODEL: ${TRIAGE_LLM_MODEL:-claude-haiku-4-5}
+  TRIAGE_LLM_API_KEY: ${TRIAGE_LLM_API_KEY:-}
+  TRIAGE_MOCK_LATENCY_MS: ${TRIAGE_MOCK_LATENCY_MS:-40}
+  TRIAGE_MOCK_FAIL_RATE: ${TRIAGE_MOCK_FAIL_RATE:-0.05}
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  OTEL_TRACES_SAMPLER: parentbased_traceidratio
+  OTEL_TRACES_SAMPLER_ARG: "0.1"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: triage, POSTGRES_PASSWORD: triage, POSTGRES_DB: triage }
+    command: ["postgres", "-c", "max_connections=200", "-c", "synchronous_commit=${PG_SYNC_COMMIT:-on}"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U triage"], interval: 2s, timeout: 3s, retries: 30 }
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 3s, retries: 30 }
+
+  api:
+    build: .
+    environment: *app-env
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/readyz')"], interval: 3s, retries: 20 }
+
+  worker:
+    build: .
+    command: ["triage-worker"]
+    environment: *app-env
+    depends_on:
+      api: { condition: service_healthy }
+    deploy:
+      replicas: 2
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes: ["./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment: { GF_SECURITY_ADMIN_PASSWORD: admin, GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer }
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    environment: { COLLECTOR_OTLP_ENABLED: "true" }
+    ports: ["127.0.0.1:16686:16686"]

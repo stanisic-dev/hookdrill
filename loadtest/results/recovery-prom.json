@@ -1,0 +1,14 @@
+{
+ "accepted_per_s": 0.0,
+ "duplicates_per_s": 0.0,
+ "backpressure_per_s": 0.0,
+ "overloaded_per_s": 0.0,
+ "done_per_s": 41.1511,
+ "retries_per_s": 2.1649,
+ "ingest_p95_s": NaN,
+ "e2e_p50_s": 90.0,
+ "e2e_p95_s": 117.0,
+ "e2e_p99_s": 119.4,
+ "max_queue_depth": 2122.0,
+ "dlq_total": 0.0
+}

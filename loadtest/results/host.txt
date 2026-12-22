@@ -1,0 +1,16 @@
+18
+CPU(s):                                  18
+Model name:                              AMD EPYC Processor (with IBPB)
+BIOS Model name:                         pc-i440fx-9.0  CPU @ 2.0GHz
+cpu pressure at start: some avg10=73.27 avg60=71.50 avg300=71.44 total=348921009656
+python 5M-loop seconds (host speed check): 4.22
+/triagebench-lb-1 NanoCpus=1000000000
+/triagebench-worker-1 NanoCpus=1000000000
+/triagebench-worker-2 NanoCpus=1000000000
+/triagebench-api-2 NanoCpus=1000000000
+/triagebench-api-1 NanoCpus=1000000000
+/triagebench-postgres-1 NanoCpus=2000000000
+/triagebench-redis-1 NanoCpus=1000000000
+/triagebench-jaeger-1 NanoCpus=0
+/triagebench-prometheus-1 NanoCpus=0
+/triagebench-grafana-1 NanoCpus=0
