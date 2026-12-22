@@ -1,14 +1,15 @@
 {
- "accepted_per_s": 85.2887,
- "duplicates_per_s": 1.7042,
+ "load_seconds": 129.0,
+ "accepted_per_s": 90.1175,
+ "duplicates_per_s": 1.8243,
  "backpressure_per_s": null,
- "overloaded_per_s": 10.2077,
- "done_per_s": 77.32,
- "retries_per_s": 3.976,
- "ingest_p95_s": 2.3797,
- "e2e_p50_s": 0.3488,
- "e2e_p95_s": 1.9443,
- "e2e_p99_s": 2.4667,
- "max_queue_depth": 154.0,
- "dlq_total": 0.0
+ "overloaded_per_s": 3.7802,
+ "ingest_p95_s": 1.8249,
+ "done_total": 11584.8,
+ "retries_total": 580.1143,
+ "dlq_total": null,
+ "e2e_p50_s": 0.2389,
+ "e2e_p95_s": 1.2378,
+ "e2e_p99_s": 2.3438,
+ "max_queue_depth": 122.0
 }

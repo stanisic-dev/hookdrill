@@ -11,10 +11,17 @@ from redis.exceptions import ResponseError
 
 # Atomically move due retries back to the work stream (no window where an event is in neither).
 MOVE_DUE_LUA = """
+-- A member is "<event_id>" or "<event_id> <traceparent>", so a retried event stays in its trace.
 local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
 for _, member in ipairs(due) do
   redis.call('ZREM', KEYS[1], member)
-  redis.call('XADD', KEYS[2], '*', 'event_id', member, 'retry', '1')
+  local sp = string.find(member, ' ', 1, true)
+  if sp then
+    redis.call('XADD', KEYS[2], '*', 'event_id', string.sub(member, 1, sp - 1),
+               'traceparent', string.sub(member, sp + 1), 'retry', '1')
+  else
+    redis.call('XADD', KEYS[2], '*', 'event_id', member, 'retry', '1')
+  end
 end
 return #due
 """
@@ -52,8 +59,9 @@ async def backlog(r: Redis, stream: str, group: str, retry_zset: str) -> dict[st
     return {"lag": lag, "pending": pending, "retry": retry, "total": lag + pending + retry}
 
 
-async def schedule_retry(r: Redis, retry_zset: str, event_id: str, delay_s: float) -> None:
-    await r.zadd(retry_zset, {event_id: time.time() + delay_s})
+async def schedule_retry(r: Redis, retry_zset: str, event_id: str, delay_s: float, traceparent: str = "") -> None:
+    member = f"{event_id} {traceparent}" if traceparent else event_id
+    await r.zadd(retry_zset, {member: time.time() + delay_s})
 
 
 async def move_due(r: Redis, retry_zset: str, stream: str, limit: int = 200) -> int:

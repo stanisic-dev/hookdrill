@@ -72,47 +72,60 @@ async def mark_queued(pool: Pool, event_id: str) -> None:
 
 async def claim(pool: Pool, event_id: str, visibility_s: float) -> dict[str, Any] | None:
     """Take ownership of an event. Succeeds for queued/retrying/received, or for 'processing' that
-    has been stuck longer than the visibility timeout (its worker died). Returns None if another
-    worker owns it or it is already finished — the caller then just acks the duplicate message."""
+    has been stuck longer than the visibility timeout (its worker died or is too slow). Every claim
+    gets a fresh lease (fencing token); finish/mark_* only succeed with the current lease.
+    Returns None if another worker owns it or it is already finished."""
+    lease = str(uuid.uuid4())
     async with pool.connection() as c:
         cur = await c.execute(
-            """UPDATE events SET status='processing', attempts=attempts+1, started_at=now(), updated_at=now()
+            """UPDATE events SET status='processing', attempts=attempts+1, started_at=now(), updated_at=now(),
+                                 lease=%s
                WHERE id=%s AND (status IN ('received','queued','retrying')
                                 OR (status='processing' AND started_at < now() - make_interval(secs => %s)))
-               RETURNING id, attempts, payload, received_at, trace_id""",
-            (event_id, visibility_s),
+               RETURNING id, attempts, payload, received_at, trace_id, lease""",
+            (lease, event_id, visibility_s),
         )
         return await cur.fetchone()
 
 
-async def finish(pool: Pool, event_id: str, result: dict[str, Any]) -> float | None:
-    """Mark done; returns end-to-end seconds (received -> done) for the latency histogram."""
+async def status_of(pool: Pool, event_id: str) -> str | None:
+    async with pool.connection() as c:
+        cur = await c.execute("SELECT status FROM events WHERE id=%s", (event_id,))
+        row = await cur.fetchone()
+        return str(row["status"]) if row else None
+
+
+async def finish(pool: Pool, event_id: str, lease: str, result: dict[str, Any]) -> float | None:
+    """Mark done; returns end-to-end seconds (received -> done), or None if the lease was lost."""
     async with pool.connection() as c:
         cur = await c.execute(
             """UPDATE events SET status='done', result=%s, last_error=NULL, finished_at=now(), updated_at=now()
-               WHERE id=%s AND status='processing'
+               WHERE id=%s AND status='processing' AND lease=%s
                RETURNING EXTRACT(EPOCH FROM (now() - received_at))::float AS e2e""",
-            (Jsonb(result), event_id),
+            (Jsonb(result), event_id, lease),
         )
         row = await cur.fetchone()
         return float(row["e2e"]) if row else None
 
 
-async def mark_retrying(pool: Pool, event_id: str, error: str) -> None:
+async def mark_retrying(pool: Pool, event_id: str, lease: str, error: str) -> bool:
     async with pool.connection() as c:
-        await c.execute(
-            "UPDATE events SET status='retrying', last_error=%s, updated_at=now() WHERE id=%s AND status='processing'",
-            (error[:500], event_id),
+        cur = await c.execute(
+            "UPDATE events SET status='retrying', last_error=%s, updated_at=now() "
+            "WHERE id=%s AND status='processing' AND lease=%s",
+            (error[:500], event_id, lease),
         )
+        return cur.rowcount == 1
 
 
-async def mark_dead(pool: Pool, event_id: str, error: str) -> None:
+async def mark_dead(pool: Pool, event_id: str, lease: str, error: str) -> bool:
     async with pool.connection() as c:
-        await c.execute(
+        cur = await c.execute(
             "UPDATE events SET status='dead', last_error=%s, finished_at=now(), updated_at=now() "
-            "WHERE id=%s AND status='processing'",
-            (error[:500], event_id),
+            "WHERE id=%s AND status='processing' AND lease=%s",
+            (error[:500], event_id, lease),
         )
+        return cur.rowcount == 1
 
 
 async def stuck_received(pool: Pool, older_than_s: float, limit: int = 500) -> list[str]:
@@ -123,6 +136,24 @@ async def stuck_received(pool: Pool, older_than_s: float, limit: int = 500) -> l
             (older_than_s, limit),
         )
         return [str(r["id"]) for r in await cur.fetchall()]
+
+
+async def stale_open(pool: Pool, older_than_s: float, limit: int = 500) -> list[dict[str, Any]]:
+    """Unfinished events nobody has touched for a long time: their stream message or retry entry
+    was lost (e.g. Redis restarted without the last second of its log), or their message was acked
+    while they were still processing. Re-enqueueing is safe: claim() decides who may work on them."""
+    async with pool.connection() as c:
+        # Touch updated_at in the same statement, so each event is re-enqueued at most once per period.
+        cur = await c.execute(
+            """UPDATE events SET updated_at=now()
+               WHERE id IN (SELECT id FROM events
+                            WHERE status IN ('queued','retrying','processing')
+                              AND updated_at < now() - make_interval(secs => %s)
+                            ORDER BY updated_at LIMIT %s FOR UPDATE SKIP LOCKED)
+               RETURNING id, trace_id""",
+            (older_than_s, limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def get_event(pool: Pool, event_id: str) -> dict[str, Any] | None:

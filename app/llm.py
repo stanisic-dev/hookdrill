@@ -157,7 +157,10 @@ class AnthropicProvider:
             r.raise_for_status()
         except Exception as e:  # noqa: BLE001 — mapped to retryable/permanent
             raise _classify_http(e) from e
-        data = r.json()
+        try:
+            data = r.json()
+        except ValueError as e:  # a proxy or gateway answered 200 with a non-JSON body
+            raise RetryableError("provider returned a non-JSON body") from e
         text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
         usage = data.get("usage", {})
         tin, tout = int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))
@@ -200,7 +203,10 @@ class OpenAIProvider:
             r.raise_for_status()
         except Exception as e:  # noqa: BLE001
             raise _classify_http(e) from e
-        data = r.json()
+        try:
+            data = r.json()
+        except ValueError as e:  # a proxy or gateway answered 200 with a non-JSON body
+            raise RetryableError("provider returned a non-JSON body") from e
         text = data["choices"][0]["message"]["content"] or ""
         usage = data.get("usage", {})
         tin, tout = int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))

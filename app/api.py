@@ -29,6 +29,19 @@ from .telemetry import current_trace_id, inject_traceparent, log, setup_logging,
 MAX_BODY = 256 * 1024
 
 
+async def read_capped(request: Request, limit: int) -> bytes | None:
+    """Read the body but stop as soon as it exceeds `limit` (None = too large)."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        return None
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > limit:
+            return None
+    return bytes(buf)
+
+
 def busy(retry_after_s: int) -> JSONResponse:
     return JSONResponse({"error": "busy, retry later"}, status_code=503, headers={"Retry-After": str(retry_after_s)})
 
@@ -97,14 +110,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/webhooks/{source}", status_code=202)
     async def webhook(source: str, request: Request) -> Response:
+        label = source if source in secrets else "unknown"  # never a label value from the URL as-is
         if not limit.try_enter():
-            metrics.webhooks.labels(source=source, outcome="overloaded").inc()
+            metrics.webhooks.labels(source=label, outcome="overloaded").inc()
             return busy(1)
         try:
             return await handle_webhook(source, request)
         except PoolTimeout:
             # Postgres is saturated: shed load instead of failing with 500 after a long wait.
-            metrics.webhooks.labels(source=source, outcome="overloaded").inc()
+            metrics.webhooks.labels(source=label, outcome="overloaded").inc()
             return busy(2)
         finally:
             limit.leave()
@@ -116,8 +130,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if secret is None:
                 metrics.webhooks.labels(source="unknown", outcome="unknown_source").inc()
                 raise HTTPException(404, "unknown source")
-            body = await request.body()
-            if len(body) > MAX_BODY:
+            body = await read_capped(request, MAX_BODY)
+            if body is None:
                 metrics.webhooks.labels(source, "too_large").inc()
                 raise HTTPException(413, "body too large")
             try:

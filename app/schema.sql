@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS events (
     last_error   text,
     result       jsonb,
     trace_id     text,
+    -- Fencing token: a new value on every claim. Every later state change must present it, so a
+    -- worker that lost its claim (it was too slow and another worker took over) cannot overwrite it.
+    lease        uuid,
     received_at  timestamptz NOT NULL DEFAULT now(),
     queued_at    timestamptz,
     started_at   timestamptz,
@@ -18,4 +21,7 @@ CREATE TABLE IF NOT EXISTS events (
     -- Idempotency: the sender's event id is unique per source, so a re-delivered webhook is a no-op.
     CONSTRAINT events_source_external_uq UNIQUE (source, external_id)
 );
-CREATE INDEX IF NOT EXISTS events_status_received_idx ON events (status, received_at) WHERE status IN ('received','processing');
+ALTER TABLE events ADD COLUMN IF NOT EXISTS lease uuid;
+DROP INDEX IF EXISTS events_status_received_idx;
+-- The reconciler scans only unfinished events; done/dead rows stay out of this index.
+CREATE INDEX IF NOT EXISTS events_open_idx ON events (status, updated_at) WHERE status IN ('received','queued','retrying','processing');

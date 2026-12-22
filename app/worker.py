@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import secrets
 import signal
 import socket
 import time
@@ -24,9 +25,16 @@ from redis.asyncio import Redis
 
 from . import db, metrics, queue
 from .config import Settings, get_settings
-from .llm import PermanentError, Provider, RetryableError, make_provider
+from .llm import PermanentError, Provider, make_provider
 from .retry import backoff_seconds
 from .telemetry import extract_context, log, setup_logging, setup_tracing, tracer
+
+
+def traceparent_for(trace_id: str | None) -> str:
+    """Continue the event's original trace when the original message is gone."""
+    if trace_id and len(trace_id) == 32:
+        return f"00-{trace_id}-{secrets.token_hex(8)}-01"
+    return ""
 
 
 class Worker:
@@ -41,7 +49,8 @@ class Worker:
     async def handle(self, msg_id: str, fields: dict[str, str]) -> None:
         s = self.s
         event_id = fields.get("event_id", "")
-        ctx = extract_context(fields.get("traceparent", ""))
+        traceparent = fields.get("traceparent", "")
+        ctx = extract_context(traceparent)
         token = otel_context.attach(ctx)  # type: ignore[arg-type]
         t0 = time.perf_counter()
         outcome = "error"
@@ -49,50 +58,20 @@ class Worker:
             with tracer.start_as_current_span("event.process", attributes={"event.id": event_id}):
                 row = await db.claim(self.pool, event_id, s.visibility_timeout_s) if event_id else None
                 if row is None:
-                    metrics.duplicates.inc()
+                    status = await db.status_of(self.pool, event_id) if event_id else None
+                    if status in ("processing", "received", "queued", "retrying"):
+                        # Another worker owns it right now. Do NOT ack: if that worker dies, this
+                        # pending message is what brings the event back (via XAUTOCLAIM).
+                        outcome = "busy"
+                        return
+                    metrics.duplicates.inc()  # finished already, or unknown id
                     outcome = "duplicate"
                     await self.r.xack(s.stream, s.group, msg_id)
                     return
-                attempts = int(row["attempts"])
-                data = row["payload"]["data"]
+                attempts, lease = int(row["attempts"]), str(row["lease"])
                 metrics.inflight.inc()
                 try:
-                    with tracer.start_as_current_span("llm.triage", attributes={"llm.model": self.provider.model}):
-                        res = await asyncio.wait_for(
-                            self.provider.triage(data.get("subject", ""), data["body"]), timeout=s.llm_timeout_s
-                        )
-                except (RetryableError, TimeoutError) as e:
-                    err = f"{type(e).__name__}: {e}"
-                    if attempts < s.max_attempts:
-                        delay = backoff_seconds(attempts, s.backoff_base_s, s.backoff_cap_s)
-                        await db.mark_retrying(self.pool, event_id, err)
-                        await queue.schedule_retry(self.r, s.retry_zset, event_id, delay)
-                        metrics.retries.inc()
-                        outcome = "retry"
-                        log.info("event.retry", event_id=event_id, attempt=attempts, delay_s=round(delay, 3), error=err)
-                    else:
-                        await self._dead(event_id, err, attempts, "exhausted")
-                        outcome = "dead"
-                except PermanentError as e:
-                    await self._dead(event_id, f"PermanentError: {e}", attempts, "permanent")
-                    outcome = "dead"
-                else:
-                    e2e = await db.finish(self.pool, event_id, res.model_dump(mode="json"))
-                    if e2e is not None:
-                        metrics.e2e_seconds.observe(e2e)
-                    m = res.model
-                    metrics.llm_tokens.labels("in", m).inc(res.input_tokens)
-                    metrics.llm_tokens.labels("out", m).inc(res.output_tokens)
-                    metrics.llm_cost.labels(m).inc(res.cost_usd)
-                    metrics.llm_seconds.labels(m).observe(res.latency_ms / 1000)
-                    outcome = "done"
-                    log.info(
-                        "event.done",
-                        event_id=event_id,
-                        attempt=attempts,
-                        category=res.triage.category.value,
-                        priority=res.triage.priority.value,
-                    )
+                    outcome = await self._process(event_id, lease, attempts, row["payload"]["data"], traceparent)
                 finally:
                     metrics.inflight.dec()
                 # Ack only after the outcome is durable in Postgres (and the retry is in the ZSET).
@@ -104,11 +83,56 @@ class Worker:
             metrics.processed.labels(outcome).inc()
             metrics.process_seconds.labels(outcome).observe(time.perf_counter() - t0)
 
-    async def _dead(self, event_id: str, err: str, attempts: int, reason: str) -> None:
-        await db.mark_dead(self.pool, event_id, err)
+    async def _process(self, event_id: str, lease: str, attempts: int, data: dict[str, Any], traceparent: str) -> str:
+        s = self.s
+        if attempts > s.max_attempts:
+            # Earlier attempts crashed before they could record a result (e.g. the worker was killed).
+            err = "attempts exhausted without a recorded result"
+            return await self._dead(event_id, lease, err, attempts, "exhausted")
+        try:
+            with tracer.start_as_current_span("llm.triage", attributes={"llm.model": self.provider.model}):
+                res = await asyncio.wait_for(
+                    self.provider.triage(data.get("subject", ""), data["body"]), timeout=s.llm_timeout_s
+                )
+        except PermanentError as e:
+            return await self._dead(event_id, lease, f"PermanentError: {e}", attempts, "permanent")
+        except Exception as e:  # noqa: BLE001 — 429/5xx/timeouts, and anything unexpected, count as an attempt
+            err = f"{type(e).__name__}: {e}"
+            if attempts >= s.max_attempts:
+                return await self._dead(event_id, lease, err, attempts, "exhausted")
+            if not await db.mark_retrying(self.pool, event_id, lease, err):
+                return "fenced"  # lost the claim meanwhile; the new owner decides
+            delay = backoff_seconds(attempts, s.backoff_base_s, s.backoff_cap_s)
+            await queue.schedule_retry(self.r, s.retry_zset, event_id, delay, traceparent)
+            metrics.retries.inc()
+            log.info("event.retry", event_id=event_id, attempt=attempts, delay_s=round(delay, 3), error=err)
+            return "retry"
+        e2e = await db.finish(self.pool, event_id, lease, res.model_dump(mode="json"))
+        if e2e is None:
+            return "fenced"
+        metrics.e2e_seconds.observe(e2e)
+        m = res.model
+        metrics.llm_tokens.labels("in", m).inc(res.input_tokens)
+        metrics.llm_tokens.labels("out", m).inc(res.output_tokens)
+        metrics.llm_cost.labels(m).inc(res.cost_usd)
+        metrics.llm_seconds.labels(m).observe(res.latency_ms / 1000)
+        log.info(
+            "event.done",
+            event_id=event_id,
+            attempt=attempts,
+            category=res.triage.category.value,
+            priority=res.triage.priority.value,
+        )
+        return "done"
+
+    async def _dead(self, event_id: str, lease: str, err: str, attempts: int, reason: str) -> str:
+        if not await db.mark_dead(self.pool, event_id, lease, err):
+            return "fenced"
+        # Postgres (status='dead') is the record; the DLQ stream is the notification for operators.
         await queue.dead_letter(self.r, self.s.dlq_stream, event_id, err, attempts)
         metrics.dlq.labels(reason).inc()
         log.warning("event.dead", event_id=event_id, attempt=attempts, reason=reason, error=err)
+        return "dead"
 
     def _spawn(self, msg_id: str, fields: dict[str, str]) -> None:
         async def run() -> None:
@@ -154,7 +178,10 @@ class Worker:
         return len(msgs)
 
     async def reconcile_once(self) -> int:
-        """Only one worker at a time (short Redis lock)."""
+        """Only one worker at a time (short Redis lock). Two cases:
+        - stored but never enqueued (Redis failed during the webhook) -> enqueue
+        - unfinished and untouched for a long time (message or retry entry lost) -> enqueue again;
+          claim() makes a duplicate harmless."""
         if not await self.r.set("triage:reconcile-lock", self.name, nx=True, ex=25):
             return 0
         ids = await db.stuck_received(self.pool, older_than_s=10)
@@ -162,7 +189,12 @@ class Worker:
             await queue.enqueue(self.r, self.s.stream, eid)
             await db.mark_queued(self.pool, eid)
             metrics.reconciled.inc()
-        return len(ids)
+        stale_s = 3 * max(self.s.backoff_cap_s, self.s.visibility_timeout_s, self.s.llm_timeout_s)
+        stale = await db.stale_open(self.pool, older_than_s=stale_s)
+        for row in stale:
+            await queue.enqueue(self.r, self.s.stream, str(row["id"]), traceparent_for(row.get("trace_id")))
+            metrics.reconciled.inc()
+        return len(ids) + len(stale)
 
     async def gauges_once(self) -> None:
         b = await queue.backlog(self.r, self.s.stream, self.s.group, self.s.retry_zset)

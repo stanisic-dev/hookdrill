@@ -218,3 +218,74 @@ async def test_many_events_concurrently(settings, pool, redis):
     await stop(w2, t2)
     counts = await db.status_counts(pool)
     assert sum(counts.values()) == 60 and counts.get("done", 0) >= 55
+
+
+async def _stored(pool, redis, settings, ext_id: str) -> str:
+    await queue.ensure_group(redis, settings.stream, settings.group)
+    eid, created, _ = await db.insert_event(pool, "shop", ext_id, "ticket.created", json.loads(body(ext_id)), None)
+    assert created
+    return eid
+
+
+async def test_lost_claim_cannot_overwrite_new_owner(settings, pool, redis):
+    # Worker A claims, stalls past the visibility timeout, B takes over. A's late writes must fail.
+    eid = await _stored(pool, redis, settings, "evt-fence")
+    a = await db.claim(pool, eid, settings.visibility_timeout_s)
+    await asyncio.sleep(settings.visibility_timeout_s + 0.1)
+    b = await db.claim(pool, eid, settings.visibility_timeout_s)
+    assert a and b and a["lease"] != b["lease"]
+    assert await db.mark_dead(pool, eid, str(a["lease"]), "late") is False
+    assert await db.mark_retrying(pool, eid, str(a["lease"]), "late") is False
+    assert await db.finish(pool, eid, str(a["lease"]), {"x": 1}) is None
+    assert await db.finish(pool, eid, str(b["lease"]), {"x": 2}) is not None
+    assert (await db.get_event(pool, eid))["result"] == {"x": 2}
+
+
+async def test_message_of_event_owned_by_other_worker_stays_pending(settings, pool, redis):
+    # A second delivery while the owner is still working must not be acked: if the owner dies,
+    # that pending message is what brings the event back.
+    eid = await _stored(pool, redis, settings, "evt-busy")
+    await queue.enqueue(redis, settings.stream, eid)
+    resp = await redis.xreadgroup(settings.group, "other", {settings.stream: ">"}, count=1)
+    msg_id = resp[0][1][0][0].decode()
+    assert await db.claim(pool, eid, 30)  # owned by someone else, fresh
+    w = Worker(settings, pool, redis, MockProvider(latency_ms=0), name="w1")
+    await w.handle(msg_id, {"event_id": eid})
+    pending = await redis.xpending(settings.stream, settings.group)
+    assert pending["pending"] == 1
+
+
+async def test_unexpected_error_counts_as_attempt_and_ends_in_dlq(settings, pool, redis):
+    eid = await _stored(pool, redis, settings, "evt-poison")
+    await queue.enqueue(redis, settings.stream, eid)
+    prov = Flaky(100, exc=ValueError)  # not a RetryableError: an unexpected bug in the provider
+    w, t = await run_worker(settings, pool, redis, prov)
+    row = await wait_status(pool, eid, {"dead"})
+    await stop(w, t)
+    assert row["attempts"] == settings.max_attempts
+    assert prov.calls == settings.max_attempts
+    assert await redis.xlen(settings.dlq_stream) == 1
+
+
+async def test_reconciler_recovers_queued_event_whose_message_was_lost(settings, pool, redis):
+    eid = await _stored(pool, redis, settings, "evt-lost")
+    await db.mark_queued(pool, eid)  # but the stream entry is gone (e.g. Redis lost its last second)
+    async with pool.connection() as c:
+        await c.execute("UPDATE events SET updated_at = now() - interval '1 hour' WHERE id=%s", (eid,))
+    await redis.delete("triage:reconcile-lock")
+    w = Worker(settings, pool, redis, MockProvider(latency_ms=0), name="w1")
+    assert await w.reconcile_once() == 1
+    await redis.delete("triage:reconcile-lock")
+    assert await w.reconcile_once() == 0  # touched: not re-enqueued again right away
+    t = asyncio.create_task(w.run())
+    await wait_status(pool, eid, {"done"})
+    await stop(w, t)
+
+
+async def test_retry_keeps_trace_context(settings, pool, redis):
+    tp = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+    await queue.schedule_retry(redis, settings.retry_zset, "e1", 0, tp)
+    assert await queue.move_due(redis, settings.retry_zset, settings.stream) == 1
+    entries = await redis.xrange(settings.stream)
+    fields = queue.decode(entries[-1][1])
+    assert fields["event_id"] == "e1" and fields["traceparent"] == tp
