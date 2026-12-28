@@ -66,6 +66,10 @@ services:
     ports: ["127.0.0.1:${RECEIVER_PORT:-9000}:9000"]
     depends_on:
       api: { condition: service_healthy } # only so that the image is built once
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:9000/effects?prefix=-')"]
+      interval: 3s
+      retries: 20
 
   prometheus:
     profiles: [monitoring]

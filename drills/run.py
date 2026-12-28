@@ -103,6 +103,7 @@ class Sender:
         self.first_time: Counter[str] = Counter()  # id -> how often the answer was "this one is new" (202)
         self.event_ids: dict[str, set[str]] = {}
         self.ms: list[float] = []
+        self.started: list[float] = []
         self.lock = threading.Lock()
         self.local = threading.local()
 
@@ -113,6 +114,7 @@ class Sender:
         mac = hmac.new(SECRET.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
         headers = {"content-type": "application/json", "x-timestamp": str(ts), "x-signature": f"sha256={mac}"}
         t0, answer, event_id = time.monotonic(), "unknown", None
+        self.started.append(t0)
         c = getattr(self.local, "c", None) or http.client.HTTPConnection("127.0.0.1", API, timeout=15)
         self.local.c = c
         try:
@@ -134,7 +136,8 @@ class Sender:
         return answer
 
     def stream(self, ids: Iterable[str], per_second: float, threads: int = 64) -> None:
-        """Open loop: the pace does not drop when the system gets slow. Real senders do not wait for each other."""
+        """Open loop: the pace does not drop when the system gets slow. Real senders do not wait for each other.
+        That needs enough threads: with 200 per second and answers after 2 s, 400 requests are in progress."""
         t0 = time.monotonic()
         with ThreadPoolExecutor(threads) as pool:
             for i, id_ in enumerate(ids):
@@ -236,6 +239,8 @@ class Drill:
         self.say(f"sender: {again} ids sent again")
         waited = until("all deliveries finished", lambda: self.open_deliveries() == 0, wait_s)
         self.say(f"all deliveries finished after {waited:.0f} s")
+        if waited > 5:
+            self.explain()
         stored = self.stored()
         self.same("sent = stored", set(s.answers), set(stored))
         self.same("stored = finished", set(stored) - dead, {i for i, (st, _) in stored.items() if st == "delivered"})
@@ -249,6 +254,19 @@ class Drill:
             self.same("finished = done by the receiver", set(stored) - dead, {i for i, n in mine.items() if n})
             twice = [i for i, n in mine.items() if n > 1]
             self.check(not twice, f"no work was done twice {twice[:3] or ''}".rstrip())
+
+    def explain(self) -> None:
+        """Something took long: show the slowest delivery with every try."""
+        rows = sql(
+            "SELECT round(extract(epoch FROM d.finished_at - d.created_at)), "
+            "(SELECT string_agg(a.outcome || ' after ' "
+            "|| round(extract(epoch FROM a.started_at - d.created_at)) || ' s', ', ' "
+            "ORDER BY a.round, a.attempt) FROM delivery_attempts a WHERE a.delivery_id = d.id) "
+            "FROM deliveries d JOIN events e ON e.id=d.event_id JOIN sources s ON s.id=e.source_id "
+            f"WHERE s.name='{self.tag}' ORDER BY 1 DESC NULLS LAST LIMIT 1"
+        )
+        found = compose("logs", "--no-color", "worker").count("reconcile.enqueued")
+        self.say(f"the slowest one took {rows[0][0]} s: {rows[0][1]} (reconciler has helped {found} times so far)")
 
     def open_deliveries(self) -> int:
         return sum(st not in ("delivered", "dead") for st, _ in self.stored().values())
@@ -414,12 +432,12 @@ def spike_10x(d: Drill) -> None:
     ids = d.make_ids(2200)
     d.sender.stream(ids[:100], 20)
     calm = sorted(d.sender.ms)
-    t0 = time.monotonic()
-    d.sender.stream(ids[100:2100], 200, threads=128)
-    seconds, peak = time.monotonic() - t0, sorted(d.sender.ms[len(calm) :])
+    d.sender.stream(ids[100:2100], 200, threads=800)
+    spike, peak = sorted(d.sender.started[100:]), sorted(d.sender.ms[len(calm) :])
     d.sender.stream(ids[2100:], 20)
     d.promises()
-    rate = 2000 / seconds
+    seconds = spike[-1] - spike[0]
+    rate = len(spike) / seconds
     d.check(rate > 150, f"the fault was real: {rate:.0f} per second for {seconds:.0f} s, before it 20")
     p95 = [round(x[int(len(x) * 0.95)]) for x in (calm, peak) if x]
     d.say(f"p95 of accepted requests: {p95[0]} ms before, {p95[-1]} ms in the spike")
