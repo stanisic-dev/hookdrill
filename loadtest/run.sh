@@ -7,7 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . loadtest/lib.sh
 P=surgebench
-OUT=$PWD/loadtest/results; mkdir -p "$OUT"; chmod 777 "$OUT"   # k6 writes its summary as a non-root user
+OUT=$PWD/loadtest/results; mkdir -p "$OUT"
+find "$OUT" -maxdepth 1 -type f -delete   # old files must never be mistaken for new results
+chmod 777 "$OUT"   # k6 writes its summary as a non-root user
 # Throw-away secrets for a throw-away stack; .env is not used.
 rand() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
 SURGE_ENCRYPTION_KEY=$(rand | tr '+/' '-_')
