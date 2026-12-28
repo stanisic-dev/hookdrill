@@ -71,8 +71,8 @@ async def mark_queued(pool: Pool, event_id: str) -> None:
 
 
 async def claim(pool: Pool, event_id: str, visibility_s: float) -> dict[str, Any] | None:
-    """Take ownership of an event. Succeeds for queued/retrying/received, or for 'processing' that
-    has been stuck longer than the visibility timeout (its worker died or is too slow). Every claim
+    """Take ownership of an event. Succeeds for queued/received, for 'retrying' once its persisted
+    deadline (next_attempt_at) has passed, or for 'processing' that has been stuck longer than the visibility timeout (its worker died or is too slow). Every claim
     gets a fresh lease (fencing token); finish/mark_* only succeed with the current lease.
     Returns None if another worker owns it or it is already finished."""
     lease = str(uuid.uuid4())
@@ -80,7 +80,8 @@ async def claim(pool: Pool, event_id: str, visibility_s: float) -> dict[str, Any
         cur = await c.execute(
             """UPDATE events SET status='processing', attempts=attempts+1, started_at=now(), updated_at=now(),
                                  lease=%s
-               WHERE id=%s AND (status IN ('received','queued','retrying')
+               WHERE id=%s AND (status IN ('received','queued')
+                                OR (status='retrying' AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
                                 OR (status='processing' AND started_at < now() - make_interval(secs => %s)))
                RETURNING id, attempts, payload, received_at, trace_id, lease""",
             (lease, event_id, visibility_s),
@@ -108,12 +109,25 @@ async def finish(pool: Pool, event_id: str, lease: str, result: dict[str, Any]) 
         return float(row["e2e"]) if row else None
 
 
-async def mark_retrying(pool: Pool, event_id: str, lease: str, error: str) -> bool:
+async def retry_in(pool: Pool, event_id: str) -> float | None:
+    """Seconds until a 'retrying' event is due (None if it is not waiting for a retry)."""
     async with pool.connection() as c:
         cur = await c.execute(
-            "UPDATE events SET status='retrying', last_error=%s, updated_at=now() "
+            "SELECT EXTRACT(EPOCH FROM (next_attempt_at - now()))::float AS s FROM events "
+            "WHERE id=%s AND status='retrying'",
+            (event_id,),
+        )
+        row = await cur.fetchone()
+        return max(0.0, float(row["s"] or 0)) if row else None
+
+
+async def mark_retrying(pool: Pool, event_id: str, lease: str, error: str, delay_s: float) -> bool:
+    async with pool.connection() as c:
+        cur = await c.execute(
+            "UPDATE events SET status='retrying', last_error=%s, updated_at=now(), "
+            "next_attempt_at=now() + make_interval(secs => %s) "
             "WHERE id=%s AND status='processing' AND lease=%s",
-            (error[:500], event_id, lease),
+            (error[:500], delay_s, event_id, lease),
         )
         return cur.rowcount == 1
 

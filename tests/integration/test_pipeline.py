@@ -235,7 +235,7 @@ async def test_lost_claim_cannot_overwrite_new_owner(settings, pool, redis):
     b = await db.claim(pool, eid, settings.visibility_timeout_s)
     assert a and b and a["lease"] != b["lease"]
     assert await db.mark_dead(pool, eid, str(a["lease"]), "late") is False
-    assert await db.mark_retrying(pool, eid, str(a["lease"]), "late") is False
+    assert await db.mark_retrying(pool, eid, str(a["lease"]), "late", 1.0) is False
     assert await db.finish(pool, eid, str(a["lease"]), {"x": 1}) is None
     assert await db.finish(pool, eid, str(b["lease"]), {"x": 2}) is not None
     assert (await db.get_event(pool, eid))["result"] == {"x": 2}
@@ -289,3 +289,29 @@ async def test_retry_keeps_trace_context(settings, pool, redis):
     entries = await redis.xrange(settings.stream)
     fields = queue.decode(entries[-1][1])
     assert fields["event_id"] == "e1" and fields["traceparent"] == tp
+
+
+async def test_duplicate_message_does_not_bypass_backoff(settings, pool, redis):
+    """Regression: claim() used to accept any 'retrying' event, so a duplicate message made the retry
+    start at once instead of at its scheduled time (backoff skipped, attempts burned)."""
+    s = settings.model_copy(update={"backoff_base_s": 30.0, "backoff_cap_s": 30.0})
+    eid = await _stored(pool, redis, s, "evt-early")
+    claimed = await db.claim(pool, eid, s.visibility_timeout_s)
+    assert claimed
+    assert await db.mark_retrying(pool, eid, str(claimed["lease"]), "429", 30.0)
+    assert await db.claim(pool, eid, s.visibility_timeout_s) is None, "claimed 30 s before the retry was due"
+
+    # The worker drops the early duplicate and makes sure the retry is still scheduled.
+    await queue.enqueue(redis, s.stream, eid)
+    prov = Flaky(0)
+    w, t = await run_worker(s, pool, redis, prov)
+    await asyncio.sleep(0.5)
+    await stop(w, t)
+    assert prov.calls == 0
+    assert await redis.zcard(s.retry_zset) == 1
+    assert (await redis.xpending(s.stream, s.group))["pending"] == 0
+
+    # Once the persisted deadline has passed, the same event is claimable.
+    async with pool.connection() as c:
+        await c.execute("UPDATE events SET next_attempt_at = now() - interval '1 second' WHERE id=%s", (eid,))
+    assert await db.claim(pool, eid, s.visibility_timeout_s)

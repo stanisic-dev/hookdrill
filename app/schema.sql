@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS events (
     CONSTRAINT events_source_external_uq UNIQUE (source, external_id)
 );
 ALTER TABLE events ADD COLUMN IF NOT EXISTS lease uuid;
+-- When a 'retrying' event may run again. Redis wakes it up, but this column decides.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz;
 DROP INDEX IF EXISTS events_status_received_idx;
 -- The reconciler scans only unfinished events; done/dead rows stay out of this index.
 CREATE INDEX IF NOT EXISTS events_open_idx ON events (status, updated_at) WHERE status IN ('received','queued','retrying','processing');

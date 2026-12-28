@@ -59,7 +59,16 @@ class Worker:
                 row = await db.claim(self.pool, event_id, s.visibility_timeout_s) if event_id else None
                 if row is None:
                     status = await db.status_of(self.pool, event_id) if event_id else None
-                    if status in ("processing", "received", "queued", "retrying"):
+                    if status == "retrying":
+                        # A duplicate arrived before the retry is due. Put it back on the schedule
+                        # (the deadline comes from Postgres) and drop this message.
+                        due = await db.retry_in(self.pool, event_id)
+                        if due is not None:
+                            await queue.schedule_retry(self.r, s.retry_zset, event_id, due, traceparent)
+                            await self.r.xack(s.stream, s.group, msg_id)
+                        outcome = "early"
+                        return
+                    if status in ("processing", "received", "queued"):
                         # Another worker owns it right now. Do NOT ack: if that worker dies, this
                         # pending message is what brings the event back (via XAUTOCLAIM).
                         outcome = "busy"
@@ -100,9 +109,9 @@ class Worker:
             err = f"{type(e).__name__}: {e}"
             if attempts >= s.max_attempts:
                 return await self._dead(event_id, lease, err, attempts, "exhausted")
-            if not await db.mark_retrying(self.pool, event_id, lease, err):
-                return "fenced"  # lost the claim meanwhile; the new owner decides
             delay = backoff_seconds(attempts, s.backoff_base_s, s.backoff_cap_s)
+            if not await db.mark_retrying(self.pool, event_id, lease, err, delay):
+                return "fenced"  # lost the claim meanwhile; the new owner decides
             await queue.schedule_retry(self.r, s.retry_zset, event_id, delay, traceparent)
             metrics.retries.inc()
             log.info("event.retry", event_id=event_id, attempt=attempts, delay_s=round(delay, 3), error=err)
