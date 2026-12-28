@@ -195,7 +195,7 @@ make ci          # or one of: make lint, unit, integration, audit, image
 ```
 
 Integration tests use a real Postgres and Redis (started by Docker) and a real HTTP receiver. They cover, among other things: a worker that
-dies in the middle, a worker that comes back too late, lost Redis data, a duplicate message during a backoff, DNS rebinding, concurrent
+dies after the receiver did the work but before the answer was recorded, a worker that comes back too late, lost Redis data, a duplicate message during a backoff, DNS rebinding, concurrent
 replays, and pagination while new rows arrive. Signature checks are compared with the test vector GitHub publishes and with
 the official Stripe and Standard Webhooks libraries.
 

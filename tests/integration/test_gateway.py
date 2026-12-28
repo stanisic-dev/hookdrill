@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -45,6 +46,30 @@ async def test_webhook_reaches_the_receiver_after_retries_and_replay_is_recognis
         assert d["round"] == 2 and [h["round"] for h in d["history"]] == [1, 1, 1, 2]
         got = (await rc.get("/received")).json()
         assert (got["count"], got["repeated"]) == (1, 1)
+
+
+async def test_worker_dies_after_the_receiver_did_the_work(env: Env, running, receiver):
+    """The reason for "at-least-once": the work was done, but nobody recorded the answer, so it is sent again."""
+    created = await env.setup(url="http://localhost:1/hook")
+    base = await receiver(created["destination"]["secret"])
+    await env.call("PATCH", f"/destinations/{created['destination']['id']}", 200, json={"url": f"{base}/hook"})
+    async with httpx.AsyncClient(base_url=base) as rc:
+        await rc.post("/fail", params={"delay": 5})
+        did = await env.stored("order-1")
+        dying = env.worker(env.http_consumer(), "dying")
+        await dying.consume_once()
+        async with asyncio.timeout(5):
+            while (await rc.get("/received")).json()["count"] == 0:  # noqa: ASYNC110 - another process in real life
+                await asyncio.sleep(0.02)
+        for t in list(dying.tasks):  # like kill -9: no result, no ack
+            t.cancel()
+
+        await rc.post("/fail")
+        running(env.worker(env.http_consumer(), "next"))
+        d = await env.until(did, "delivered")
+        assert [(h["worker"], h["outcome"]) for h in d["history"]] == [("dying", "abandoned"), ("next", "success")]
+        got = (await rc.get("/received")).json()
+        assert (got["count"], got["repeated"]) == (1, 1)  # recognised by its webhook-id
 
 
 async def test_body_and_provider_headers_arrive_unchanged(env: Env, running):
