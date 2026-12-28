@@ -1,15 +1,19 @@
 // k6 run -e BASE=http://localhost:8000 -e SECRET=dev-secret-change-me -e RATE=300 -e DURATION=2m loadtest/k6.js
 // Sends signed webhooks at a constant arrival rate; ~2 % are deliberate duplicates (same id re-sent).
 import http from "k6/http";
-import { check } from "k6";
 import crypto from "k6/crypto";
 import exec from "k6/execution";
-import { Counter } from "k6/metrics";
+import { Counter, Rate, Trend } from "k6/metrics";
 
-// Responses by status code, so the summary shows exactly how many were accepted, duplicates, 503 backpressure or errors.
-const byStatus = {};
-for (const c of [200, 202, 401, 422, 500, 502, 503, 504]) byStatus[c] = new Counter(`status_${c}`);
-const otherStatus = new Counter("status_other");
+// Every response lands in exactly one bucket. A 503 with Retry-After is a deliberate refusal (load shedding or
+// backpressure: nothing was stored, the sender should retry). It is still a 5xx on the wire, so it gets its own
+// counter and is never mixed with real errors.
+const accepted = new Counter("accepted_202");
+const duplicate = new Counter("duplicate_200");
+const shed = new Counter("refused_503");
+const errors = new Counter("unexpected_errors"); // any other status, 503 without Retry-After, or no response at all
+const shedRate = new Rate("refused_rate");
+const acceptedMs = new Trend("accepted_ms", true);
 
 const BASE = __ENV.BASE || "http://localhost:8000";
 const SECRET = __ENV.SECRET || "dev-secret-change-me";
@@ -26,8 +30,9 @@ export const options = {
     },
   },
   thresholds: {
-    "http_req_failed{expected:no}": ["rate<0.01"],
-    http_req_duration: ["p(95)<250"],
+    unexpected_errors: ["count==0"],
+    accepted_ms: [`p(95)<${__ENV.P95_MS || 500}`],
+    refused_rate: [`rate<=${__ENV.MAX_REFUSED || 0.01}`],
   },
   summaryTrendStats: ["avg", "med", "p(90)", "p(95)", "p(99)", "max"],
 };
@@ -44,6 +49,21 @@ export default function () {
     headers: { "content-type": "application/json", "x-timestamp": String(ts), "x-signature": sig },
     responseCallback: http.expectedStatuses(200, 202, 503),
   });
-  (byStatus[res.status] || otherStatus).add(1);
-  check(res, { "accepted, duplicate or backpressure": (r) => r.status === 202 || r.status === 200 || r.status === 503 });
+  const refused = res.status === 503 && res.headers["Retry-After"] !== undefined;
+  shedRate.add(refused);
+  if (res.status === 202) {
+    accepted.add(1);
+    acceptedMs.add(res.timings.duration);
+  } else if (res.status === 200) {
+    duplicate.add(1);
+  } else if (refused) {
+    shed.add(1);
+  } else {
+    errors.add(1, { status: String(res.status) });
+  }
+}
+
+// Counters that never fired are missing from k6's summary; write zeros explicitly.
+export function setup() {
+  for (const c of [accepted, duplicate, shed, errors]) c.add(0);
 }

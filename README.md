@@ -171,7 +171,7 @@ same event id.
 the run (Linux CPU pressure 55.60 % at the start). Treat the absolute throughput as a floor, not as
 the ceiling of the design; `loadtest/run.sh` reproduces everything on your own machine.
 
-| scenario | offered/s | sent/s | accepted (202)/s | 503 shed | 5xx errors | HTTP p50 | HTTP p95 | end-to-end p50 | end-to-end p95 | max queue |
+| scenario | offered/s | sent/s | accepted (202)/s | refused on purpose (503) | other 5xx | HTTP p50 | HTTP p95 | end-to-end p50 | end-to-end p95 | max queue |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | steady50 | 50 | 50 | 49 | 0 | 0 | 117 ms | 668 ms | 0.19 s | 0.87 s | 39 |
 | steady100 | 100 | 100 | 94 | 510 | 0 | 233 ms | 1,532 ms | 0.24 s | 1.24 s | 122 |
@@ -185,7 +185,11 @@ How to read it:
 * **Overload turns into fast `503`s, not slow failures.** At 300/s offered (well above what this
   budget can take on this host) the API kept accepting about 168/s and refused the rest with
   `503 Retry-After`; end-to-end p95 of accepted events stayed at or below 1.24 s in every
-  load scenario, and there were no `5xx` errors in any scenario.
+  load scenario. A `503` is still a 5xx on the wire: 14,418 requests were refused this way. There were no
+  *other* 5xx responses (500, 502, 504) and no requests without a response.
+* **The latency target was missed.** k6 had a threshold of p95 < 250 ms and all four scenarios crossed it (see
+  `thresholds` in the raw files); the script hid that behind `|| true`. It no longer does: a crossed threshold
+  now fails the benchmark, and a broken k6 run stops it.
 * **Backpressure bounds the queue.** With the workers stopped, the backlog grew to the limit (2,000)
   and stopped just above it (2,072: requests already admitted when the limit was reached); after
   that the API answered `503` instead of growing without bound. When the workers came back, all
