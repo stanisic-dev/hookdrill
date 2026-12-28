@@ -1,5 +1,5 @@
-// k6 run -e BASE=http://localhost:8000 -e SECRET=dev-secret-change-me -e RATE=300 -e DURATION=2m loadtest/k6.js
 // Sends signed webhooks at a constant arrival rate; ~2 % are deliberate duplicates (same id re-sent).
+// setup() creates the source and the destination (the test receiver). Normally started by run.sh.
 import http from "k6/http";
 import crypto from "k6/crypto";
 import exec from "k6/execution";
@@ -16,7 +16,7 @@ const shedRate = new Rate("refused_rate");
 const acceptedMs = new Trend("accepted_ms", true);
 
 const BASE = __ENV.BASE || "http://localhost:8000";
-const SECRET = __ENV.SECRET || "dev-secret-change-me";
+const SECRET = "bench-secret-not-used-anywhere-else";
 const RUN = __ENV.RUN || String(Date.now());
 const SUBJECTS = ["Where is my package?", "Charged twice", "Wrong size, want to return", "Cannot log in", "Checkout fails with error 500", "Question about product"];
 
@@ -45,7 +45,7 @@ export default function () {
   const body = JSON.stringify({ id, type: "ticket.created", data: { subject: s, body: `${s}. Order #${i}. Please help, this is the second time.` } });
   const ts = Math.floor(Date.now() / 1000);
   const sig = "sha256=" + crypto.hmac("sha256", SECRET, `${ts}.${body}`, "hex");
-  const res = http.post(`${BASE}/webhooks/demo`, body, {
+  const res = http.post(`${BASE}/webhooks/bench`, body, {
     headers: { "content-type": "application/json", "x-timestamp": String(ts), "x-signature": sig },
     responseCallback: http.expectedStatuses(200, 202, 503),
   });
@@ -66,4 +66,11 @@ export default function () {
 // Counters that never fired are missing from k6's summary; write zeros explicitly.
 export function setup() {
   for (const c of [accepted, duplicate, shed, errors]) c.add(0);
+  const params = { headers: { authorization: `Bearer ${__ENV.API_KEY}`, "content-type": "application/json" } };
+  const create = (path, body) => http.post(`${BASE}/v1/${path}`, JSON.stringify(body), params);
+  const dest = create("destinations", { name: "bench", url: "http://receiver:9000/hook", secret: __ENV.RECEIVER_SECRET });
+  if (dest.status === 409) return; // an earlier scenario already created both
+  if (dest.status !== 201) throw new Error(`cannot create the destination: ${dest.status} ${dest.body}`);
+  const src = create("sources", { name: "bench", kind: "generic", secret: SECRET, destination_ids: [dest.json("id")] });
+  if (src.status !== 201) throw new Error(`cannot create the source: ${src.status} ${src.body}`);
 }

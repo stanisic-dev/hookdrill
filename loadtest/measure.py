@@ -17,23 +17,22 @@ LOAD = f"{END - START}s] @ {END}"
 FULL = f"{NOW - START}s] @ {NOW}"
 
 DEPTH = (
-    'max(triage_queue_depth{part="lag"}) + max(triage_queue_depth{part="pending"})'
-    ' + max(triage_queue_depth{part="retry"})'
+    'max(surge_queue_depth{part="lag"}) + max(surge_queue_depth{part="pending"}) + max(surge_queue_depth{part="retry"})'
 )
 
 Q = {
     "load_seconds": str(END - START),
-    "accepted_per_s": f'sum(rate(triage_webhooks_total{{outcome="accepted"}}[{LOAD}))',
-    "duplicates_per_s": f'sum(rate(triage_webhooks_total{{outcome="duplicate"}}[{LOAD}))',
-    "backpressure_per_s": f'sum(rate(triage_webhooks_total{{outcome="backpressure"}}[{LOAD}))',
-    "overloaded_per_s": f'sum(rate(triage_webhooks_total{{outcome="overloaded"}}[{LOAD}))',
-    "ingest_p95_s": f"histogram_quantile(0.95, sum by (le) (rate(triage_ingest_seconds_bucket[{LOAD})))",
-    "done_total": f'sum(increase(triage_events_processed_total{{outcome="done"}}[{FULL}))',
-    "retries_total": f"sum(increase(triage_retries_total[{FULL}))",
-    "dlq_total": f"sum(increase(triage_dlq_total[{FULL}))",
-    "e2e_p50_s": f"histogram_quantile(0.50, sum by (le) (rate(triage_end_to_end_seconds_bucket[{FULL})))",
-    "e2e_p95_s": f"histogram_quantile(0.95, sum by (le) (rate(triage_end_to_end_seconds_bucket[{FULL})))",
-    "e2e_p99_s": f"histogram_quantile(0.99, sum by (le) (rate(triage_end_to_end_seconds_bucket[{FULL})))",
+    "accepted_per_s": f'sum(rate(surge_webhooks_total{{outcome="accepted"}}[{LOAD}))',
+    "duplicates_per_s": f'sum(rate(surge_webhooks_total{{outcome="duplicate"}}[{LOAD}))',
+    "backpressure_per_s": f'sum(rate(surge_webhooks_total{{outcome="backpressure"}}[{LOAD}))',
+    "overloaded_per_s": f'sum(rate(surge_webhooks_total{{outcome="overloaded"}}[{LOAD}))',
+    "ingest_p95_s": f"histogram_quantile(0.95, sum by (le) (rate(surge_ingest_seconds_bucket[{LOAD})))",
+    "delivered_total": f'sum(increase(surge_delivery_attempts_total{{outcome="delivered"}}[{FULL}))',
+    "retries_total": f"sum(increase(surge_retries_total[{FULL}))",
+    "dead_total": f"sum(increase(surge_dead_total[{FULL}))",
+    "e2e_p50_s": f"histogram_quantile(0.50, sum by (le) (rate(surge_end_to_end_seconds_bucket[{FULL})))",
+    "e2e_p95_s": f"histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[{FULL})))",
+    "e2e_p99_s": f"histogram_quantile(0.99, sum by (le) (rate(surge_end_to_end_seconds_bucket[{FULL})))",
     "max_queue_depth": f"max_over_time(({DEPTH})[{NOW - START}s:5s] @ {NOW})",
 }
 

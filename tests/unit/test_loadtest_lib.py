@@ -1,5 +1,6 @@
 """The benchmark script used to end with `|| true`: a crashed k6 or a crossed threshold looked like success."""
 
+import pathlib
 import subprocess
 
 import pytest
@@ -31,5 +32,5 @@ def test_broken_k6_stops_at_once_with_its_exit_code(code):
 
 
 def test_run_sh_does_not_swallow_k6_errors():
-    lines = [ln for ln in open("loadtest/run.sh") if "k6" in ln]
+    lines = [ln for ln in pathlib.Path("loadtest/run.sh").read_text().splitlines() if "k6" in ln]
     assert lines and not any("|| true" in ln for ln in lines)

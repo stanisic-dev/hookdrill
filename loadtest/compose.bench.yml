@@ -1,45 +1,28 @@
 # Fixed CPU budget for the benchmark so numbers are reproducible:
-# nginx load balancer 1 CPU, api 2 replicas x 1 CPU, worker N replicas x 1 CPU, postgres 2 CPU, redis 1 CPU.
+# nginx load balancer 1 CPU, api 2 replicas x 1 CPU, worker N replicas x 1 CPU, postgres 2 CPU, redis 1 CPU,
+# test receiver 1 CPU (it is part of the measurement, not of Surge).
 services:
   api:
     ports: !reset []
-    environment:
-      TRIAGE_MAX_BACKLOG: ${TRIAGE_MAX_BACKLOG:-10000}
     deploy:
       replicas: 2
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
+      resources: { limits: { cpus: "1.0", memory: 512M } }
   worker:
     environment:
-      TRIAGE_WORKER_CONCURRENCY: "32"
+      SURGE_WORKER_CONCURRENCY: "32"
     deploy:
       replicas: ${WORKERS:-2}
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
+      resources: { limits: { cpus: "1.0", memory: 512M } }
   postgres:
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
+    deploy: { resources: { limits: { cpus: "2.0", memory: 1G } } }
   redis:
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
+    deploy: { resources: { limits: { cpus: "1.0", memory: 512M } } }
+  receiver:
+    ports: !reset []
+    deploy: { resources: { limits: { cpus: "1.0", memory: 512M } } }
   lb:
     image: nginx:1.27-alpine
-    volumes:
-      - ./loadtest/nginx.conf:/etc/nginx/nginx.conf:ro
+    volumes: ["./loadtest/nginx.conf:/etc/nginx/nginx.conf:ro"]
     depends_on:
       api: { condition: service_healthy }
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 128M
+    deploy: { resources: { limits: { cpus: "1.0", memory: 128M } } }

@@ -1,6 +1,6 @@
 {
- "uid": "triage",
- "title": "Triage pipeline",
+ "uid": "surge",
+ "title": "Surge",
  "schemaVersion": 39,
  "version": 1,
  "refresh": "5s",
@@ -32,14 +32,14 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(triage_webhooks_total{outcome=\"accepted\"}[1m]))"
+     "expr": "sum(rate(surge_webhooks_total{outcome=\"accepted\"}[1m]))"
     }
    ]
   },
   {
    "id": 2,
    "type": "stat",
-   "title": "Processed / s",
+   "title": "Delivered / s",
    "gridPos": {
     "x": 4,
     "y": 0,
@@ -59,7 +59,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(triage_events_processed_total{outcome=\"done\"}[1m]))"
+     "expr": "sum(rate(surge_delivery_attempts_total{outcome=\"delivered\"}[1m]))"
     }
    ]
   },
@@ -86,14 +86,14 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "max(triage_queue_depth{part=\"lag\"}) + max(triage_queue_depth{part=\"pending\"})"
+     "expr": "max(surge_queue_depth{part=\"lag\"}) + max(surge_queue_depth{part=\"pending\"})"
     }
    ]
   },
   {
    "id": 4,
    "type": "stat",
-   "title": "DLQ size",
+   "title": "Dead (1h)",
    "gridPos": {
     "x": 12,
     "y": 0,
@@ -113,7 +113,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "max(triage_queue_depth{part=\"dlq\"})"
+     "expr": "sum(increase(surge_dead_total[1h]))"
     }
    ]
   },
@@ -140,7 +140,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(triage_end_to_end_seconds_bucket[5m])))"
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))"
     }
    ]
   },
@@ -167,7 +167,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(increase(triage_llm_cost_usd_total[1h]))"
+     "expr": "sum(increase(surge_llm_cost_usd_total[1h]))"
     }
    ]
   },
@@ -194,12 +194,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (outcome) (rate(triage_webhooks_total[1m]))",
+     "expr": "sum by (outcome) (rate(surge_webhooks_total[1m]))",
      "legendFormat": "in: {{outcome}}"
     },
     {
      "refId": "B",
-     "expr": "sum by (outcome) (rate(triage_events_processed_total[1m]))",
+     "expr": "sum by (outcome) (rate(surge_delivery_attempts_total[1m]))",
      "legendFormat": "out: {{outcome}}"
     }
    ]
@@ -227,22 +227,22 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.5, sum by (le) (rate(triage_end_to_end_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(surge_end_to_end_seconds_bucket[1m])))",
      "legendFormat": "e2e p50"
     },
     {
      "refId": "B",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(triage_end_to_end_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[1m])))",
      "legendFormat": "e2e p95"
     },
     {
      "refId": "C",
-     "expr": "histogram_quantile(0.99, sum by (le) (rate(triage_end_to_end_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(surge_end_to_end_seconds_bucket[1m])))",
      "legendFormat": "e2e p99"
     },
     {
      "refId": "D",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(triage_ingest_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_ingest_seconds_bucket[1m])))",
      "legendFormat": "ingest p95"
     }
    ]
@@ -270,7 +270,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "max by (part) (triage_queue_depth)",
+     "expr": "max by (part) (surge_queue_depth)",
      "legendFormat": "{{part}}"
     }
    ]
@@ -278,7 +278,7 @@
   {
    "id": 10,
    "type": "timeseries",
-   "title": "Retries, DLQ, reclaims",
+   "title": "Retries, dead, taken over",
    "gridPos": {
     "x": 8,
     "y": 12,
@@ -298,23 +298,23 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(triage_retries_total[1m]))",
+     "expr": "sum(rate(surge_retries_total[1m]))",
      "legendFormat": "retries/s"
     },
     {
      "refId": "B",
-     "expr": "sum by (reason) (rate(triage_dlq_total[1m]))",
-     "legendFormat": "dlq {{reason}}/s"
+     "expr": "sum by (reason) (rate(surge_dead_total[1m]))",
+     "legendFormat": "dead {{reason}}/s"
     },
     {
      "refId": "C",
-     "expr": "sum(rate(triage_reclaimed_total[1m]))",
+     "expr": "sum(rate(surge_reclaimed_total[1m]))",
      "legendFormat": "reclaimed/s"
     },
     {
      "refId": "D",
-     "expr": "sum(rate(triage_duplicate_deliveries_total[1m]))",
-     "legendFormat": "duplicates/s"
+     "expr": "sum(rate(surge_reconciled_total[1m]))",
+     "legendFormat": "re-enqueued/s"
     }
    ]
   },
@@ -341,12 +341,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (direction) (rate(triage_llm_tokens_total[1m]))",
+     "expr": "sum by (direction) (rate(surge_llm_tokens_total[1m]))",
      "legendFormat": "tokens {{direction}}"
     },
     {
      "refId": "B",
-     "expr": "sum(triage_inflight)",
+     "expr": "sum(surge_inflight)",
      "legendFormat": "in flight"
     }
    ]
@@ -374,7 +374,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (outcome) (rate(triage_webhooks_total{outcome!=\"accepted\"}[1m]))",
+     "expr": "sum by (outcome) (rate(surge_webhooks_total{outcome!=\"accepted\"}[1m]))",
      "legendFormat": "{{outcome}}"
     }
    ]
@@ -402,13 +402,13 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.95, sum by (le, model) (rate(triage_llm_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.95, sum by (le, model) (rate(surge_llm_seconds_bucket[1m])))",
      "legendFormat": "{{model}}"
     }
    ]
   }
  ],
  "tags": [
-  "triage"
+  "surge"
  ]
 }
