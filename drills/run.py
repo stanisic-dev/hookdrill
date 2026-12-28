@@ -29,7 +29,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 API, RECEIVER = int(os.environ.get("DRILL_API_PORT", 18000)), int(os.environ.get("DRILL_RECEIVER_PORT", 19000))
@@ -144,10 +144,41 @@ class Sender:
                 time.sleep(max(0.0, t0 + i / per_second - time.monotonic()))
                 pool.submit(self.send, id_)
 
-    def background(self, ids: list[str], per_second: float) -> threading.Thread:
-        t = threading.Thread(target=self.stream, args=(ids, per_second))
+    @contextlib.contextmanager
+    def during(self, ids: Iterable[str], per_second: float) -> Iterator[None]:
+        """Send for as long as the block runs, and one second more: on a busy machine `docker kill` can take seconds,
+        and a fault that comes after the last webhook breaks nothing."""
+        done = threading.Event()
+
+        def until_done() -> Iterator[str]:
+            for id_ in ids:
+                if done.is_set():
+                    return
+                yield id_
+
+        t = threading.Thread(target=self.stream, args=(until_done(), per_second))
         t.start()
-        return t
+        try:
+            yield
+            time.sleep(1)
+        finally:
+            done.set()
+            t.join()
+
+    def flood(self, ids: list[str], per_second: float, processes: int = 4) -> None:
+        """Like stream(), from several processes: one Python process is too slow to send a real spike."""
+        with ProcessPoolExecutor(processes) as pool:
+            parts = [
+                pool.submit(_flood_part, self.source, ids[k::processes], per_second / processes)
+                for k in range(processes)
+            ]
+            for part in parts:
+                answers, first_time, event_ids, ms, started = part.result()
+                self.answers |= answers  # the parts have no id in common
+                self.first_time += first_time
+                self.event_ids |= event_ids
+                self.ms += ms
+                self.started += started
 
     def ids(self, answer: str) -> set[str]:
         with self.lock:
@@ -166,6 +197,12 @@ class Sender:
                 if "accepted" not in list(pool.map(self.send, open_)):
                     time.sleep(1)
         return len(rest)
+
+
+def _flood_part(source: str, ids: list[str], per_second: float) -> tuple:
+    s = Sender(source)
+    s.stream(ids, per_second, threads=200)
+    return s.answers, s.first_time, s.event_ids, s.ms, s.started
 
 
 # ------------------------------------------------------------------ one drill
@@ -277,12 +314,11 @@ def worker_killed(d: Drill) -> None:
     """SIGKILL for one of two workers while it is delivering."""
     d.setup()
     fail("?delay=1")  # the receiver needs 1 s, so many deliveries are in progress when the worker dies
-    sending = d.sender.background(d.make_ids(300), 60)
-    time.sleep(2.5)
     victim = container("worker")
-    docker("kill", "-s", "KILL", victim)
-    d.say("killed one worker (SIGKILL), its deliveries are half done")
-    sending.join()
+    with d.sender.during(d.make_ids(1500), 60):
+        time.sleep(2.5)
+        docker("kill", "-s", "KILL", victim)
+        d.say("killed one worker (SIGKILL), its deliveries are half done")
     d.promises()
     docker("start", victim)
     d.finish()
@@ -296,34 +332,34 @@ def worker_killed(d: Drill) -> None:
 def api_killed(d: Drill) -> None:
     """SIGKILL for the API while webhooks come in: some are stored, but nobody told the sender or the queue."""
     d.setup()
-    sending = d.sender.background(d.make_ids(400), 100)
-    time.sleep(2)
     api = container("api")
-    docker("kill", "-s", "KILL", api)
-    d.say("killed the API (SIGKILL)")
-    time.sleep(1)
-    docker("start", api)
-    sending.join()
+    with d.sender.during(d.make_ids(2000), 100):
+        time.sleep(2)
+        docker("kill", "-s", "KILL", api)
+        d.say("killed the API (SIGKILL)")
+        time.sleep(1)
+        docker("start", api)
     until("the API is back", lambda: call(API, "GET", "/healthz")["status"] == "ok")
     d.promises()
-    d.check(bool(d.sender.ids("unknown")), f"the fault was real: {len(d.sender.ids('unknown'))} ids without any answer")
+    silent = d.sender.ids("unknown")
+    d.check(bool(silent), f"the fault was real: {len(silent)} ids without any answer")
+    d.say(f"{len(silent & set(d.stored()))} of them had been stored: the sender cannot know which")
     d.finish()
 
 
 def redis_down(d: Drill) -> None:
     """Redis is gone for 30 seconds. Webhooks must still be accepted, and delivered later."""
     d.setup()
-    sending = d.sender.background(d.make_ids(680), 20)
-    time.sleep(2)
     redis = container("redis")
-    docker("kill", "-s", "KILL", redis)
-    d.say("Redis is down")
-    before = len(d.sender.accepted)
-    time.sleep(30)
-    during = len(d.sender.accepted) - before
-    docker("start", redis)
-    d.say("Redis is back after 30 s")
-    sending.join()
+    with d.sender.during(d.make_ids(1500), 20):
+        time.sleep(2)
+        docker("kill", "-s", "KILL", redis)
+        d.say("Redis is down")
+        before = len(d.sender.accepted)
+        time.sleep(30)
+        during = len(d.sender.accepted) - before
+        docker("start", redis)
+        d.say("Redis is back after 30 s")
     d.promises()
     d.check(during > 500, f"accepted while Redis was down: {during} of about 600")
     d.finish()
@@ -333,21 +369,20 @@ def db_slow(d: Drill) -> None:
     """Postgres gets 5 % of a CPU, then does not answer at all for 12 seconds."""
     d.setup()
     pg = container("postgres")
-    sending = d.sender.background(d.make_ids(1500), 50)
-    time.sleep(2)
-    calm = len(d.sender.ms)
-    docker("update", "--cpus", "0.05", pg)
-    d.say("Postgres has 5 % of one CPU")
-    time.sleep(8)
-    docker("update", "--cpus", docker("info", "-f", "{{.NCPU}}"), pg)
-    fast, slow = sorted(d.sender.ms[:calm]), d.sender.ms[calm:]
-    lock = threading.Thread(
-        target=sql, args=("BEGIN; LOCK TABLE events IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(12); COMMIT",)
-    )
-    lock.start()
-    d.say("table locked for 12 s: Postgres is alive, but gives no answer")
-    lock.join()
-    sending.join()
+    with d.sender.during(d.make_ids(3000), 50):
+        time.sleep(2)
+        calm = len(d.sender.ms)
+        docker("update", "--cpus", "0.05", pg)
+        d.say("Postgres has 5 % of one CPU")
+        time.sleep(8)
+        docker("update", "--cpus", docker("info", "-f", "{{.NCPU}}"), pg)
+        fast, slow = sorted(d.sender.ms[:calm]), d.sender.ms[calm:]
+        lock = threading.Thread(
+            target=sql, args=("BEGIN; LOCK TABLE events IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(12); COMMIT",)
+        )
+        lock.start()
+        d.say("table locked for 12 s: Postgres is alive, but gives no answer")
+        lock.join()
     d.say("Postgres is fast again")
     d.promises()
     refused, slowest = len(d.sender.ids("refused")), max(d.sender.ms)
@@ -360,8 +395,7 @@ def destination_down(d: Drill) -> None:
     """The destination answers 500 to everything for 10 seconds, then recovers."""
     d.setup()
     fail("?rate=1")
-    sending = d.sender.background(d.make_ids(300), 30)
-    sending.join()
+    d.sender.stream(d.make_ids(300), 30)
     d.say("the destination has answered 500 for 10 s")
     states = Counter(st for st, _ in d.stored().values())
     d.promises()
@@ -432,7 +466,7 @@ def spike_10x(d: Drill) -> None:
     ids = d.make_ids(2200)
     d.sender.stream(ids[:100], 20)
     calm = sorted(d.sender.ms)
-    d.sender.stream(ids[100:2100], 200, threads=800)
+    d.sender.flood(ids[100:2100], 200)
     spike, peak = sorted(d.sender.started[100:]), sorted(d.sender.ms[len(calm) :])
     d.sender.stream(ids[2100:], 20)
     d.promises()
