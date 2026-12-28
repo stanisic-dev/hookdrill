@@ -1,0 +1,15 @@
+{
+ "load_seconds": 74.0,
+ "accepted_per_s": 95.9426,
+ "duplicates_per_s": 1.6246,
+ "backpressure_per_s": null,
+ "overloaded_per_s": 149.9059,
+ "ingest_p95_s": 2.418,
+ "delivered_total": 6930.525,
+ "retries_total": 384.85,
+ "dead_total": null,
+ "e2e_p50_s": 12.4522,
+ "e2e_p95_s": 28.5295,
+ "e2e_p99_s": 29.9586,
+ "max_queue_depth": 1587.0
+}
