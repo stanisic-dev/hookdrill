@@ -6,6 +6,7 @@ import json
 import pathlib
 
 R = pathlib.Path(__file__).parent / "results"
+SCENARIOS = (("steady100", 100), ("steady200", 200), ("steady400", 400), ("overload1000", 1000), ("backpressure", 400))
 HEAD = [
     "scenario",
     "offered/s",
@@ -30,7 +31,7 @@ def sec(v: float | None) -> str:
 
 print("| " + " | ".join(HEAD) + " |")
 print("|---" + "|---:" * (len(HEAD) - 1) + "|")
-for name, rate in (("steady50", 50), ("steady100", 100), ("overload300", 300), ("backpressure", 300)):
+for name, rate in SCENARIOS:
     k6 = json.loads((R / f"{name}-k6.json").read_text())["metrics"]
     prom = json.loads((R / f"{name}-prom.json").read_text())
     counters = ("refused_503", "unexpected_errors", "dropped_iterations")

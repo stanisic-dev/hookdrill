@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from . import auth, db, errors, ingest, queue, v1
 from .config import Settings, get_settings
@@ -28,7 +29,7 @@ def init_state(app: FastAPI, s: Settings, pool: db.Pool, redis: Redis) -> None:
     box = SecretBox(s.encryption_key)
     app.state.settings, app.state.pool, app.state.redis, app.state.box = s, pool, redis, box
     app.state.backlog, app.state.sources = ingest.BacklogCache(), ingest.SourceCache(box)
-    app.state.allow = Allow(s.egress_allow)
+    app.state.allow, app.state.store = Allow(s.egress_allow), ingest.Store(s, pool, redis)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -38,19 +39,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         setup_logging(s.log_level)
         setup_tracing(s.service_name + "-api")
-        pool = await db.open_pool(s.database_url, acquire_timeout_s=s.db_acquire_timeout_s)
-        redis = Redis.from_url(s.redis_url)
+        pool = await db.open_pool(s.database_url, max_size=s.db_pool_size, acquire_timeout_s=s.db_acquire_timeout_s)
+        redis = queue.connect(s.redis_url, timeout_s=2)
         init_state(app, s, pool, redis)
         await db.migrate(pool)
         await auth.ensure_bootstrap_key(pool, s.bootstrap_api_key)
-        await queue.ensure_group(redis, s.stream, s.group)
+        try:
+            await queue.ensure_group(redis, s.stream, s.group)
+        except (RedisError, OSError) as e:  # not needed for receiving; the workers create the group as well
+            log.warning("redis.unavailable", error=str(e))
         yield
+        await app.state.store.close()
         await redis.aclose()
         await pool.close()
 
     app = FastAPI(title="Surge", version=VERSION, description=DESCRIPTION, lifespan=lifespan)
     errors.install(app)
-    app.include_router(ingest.make_router(s))
+    webhook = ingest.make_handler(s)
+    app.add_middleware(ingest.WebhookPath, handle=webhook)
+    app.include_router(ingest.make_router(webhook))
     app.include_router(v1.router)
 
     @app.get("/healthz", tags=["health"], summary="The process is alive")

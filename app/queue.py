@@ -4,9 +4,12 @@ dead workers, a sorted set = delayed retries, a second stream = dead-letter queu
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 from redis.exceptions import ResponseError
 
 # Atomically move due retries back to the work stream (no window where a delivery is in neither).
@@ -18,6 +21,12 @@ for _, member in ipairs(due) do
 end
 return #due
 """
+
+
+def connect(url: str, timeout_s: float) -> Redis:
+    """Always with a timeout: a Redis that is unreachable (instead of refusing) would otherwise block us for minutes.
+    No automatic retries: every caller already has a way to continue without Redis."""
+    return Redis.from_url(url, socket_connect_timeout=timeout_s, socket_timeout=timeout_s, retry=Retry(NoBackoff(), 0))
 
 
 async def ensure_group(r: Redis, stream: str, group: str) -> None:
@@ -60,6 +69,10 @@ async def schedule_retry(r: Redis, retry_zset: str, delivery_id: str, delay_s: f
 async def move_due(r: Redis, retry_zset: str, stream: str, limit: int = 200) -> int:
     n = await r.eval(MOVE_DUE_LUA, 2, retry_zset, stream, str(time.time()), str(limit))
     return int(n)
+
+
+async def ack(r: Redis, stream: str, group: str, msg_ids: Sequence[str]) -> None:
+    await r.xack(stream, group, *msg_ids)
 
 
 async def dead_letter(r: Redis, dlq: str, delivery_id: str, error: str, attempts: int) -> None:

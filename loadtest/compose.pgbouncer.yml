@@ -1,0 +1,24 @@
+# PgBouncer between Surge and Postgres (transaction pooling): many client connections, few server connections.
+# Usage: docker compose -f docker-compose.yml -f loadtest/compose.pgbouncer.yml up -d
+services:
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.24.1-p1
+    environment:
+      DB_HOST: postgres
+      DB_USER: surge
+      DB_PASSWORD: surge
+      DB_NAME: surge
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: "20"
+      MAX_CLIENT_CONN: "1000"
+      MAX_PREPARED_STATEMENTS: "200" # psycopg prepares its statements; PgBouncer keeps track of them per server connection
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432"], interval: 2s, timeout: 3s, retries: 30 }
+  api:
+    environment: { SURGE_DATABASE_URL: "postgresql://surge:surge@pgbouncer:5432/surge" }
+    depends_on: { pgbouncer: { condition: service_healthy } }
+  worker:
+    environment: { SURGE_DATABASE_URL: "postgresql://surge:surge@pgbouncer:5432/surge" }
+    depends_on: { pgbouncer: { condition: service_healthy } }

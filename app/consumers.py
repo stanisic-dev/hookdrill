@@ -7,16 +7,16 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-import httpcore
 from pydantic import ValidationError
 
 from . import metrics, signatures
 from .crypto import SecretBox
-from .egress import BlockedDestination, Sender
+from .egress import BlockedDestination, NoConnection, Sender
 from .llm import PermanentError, Provider
 from .models import TicketEvent
 
@@ -52,7 +52,10 @@ def forwardable(headers: dict[str, str]) -> dict[str, str]:
 
 class HttpConsumer:
     def __init__(self, sender: Sender, box: SecretBox) -> None:
-        self.sender, self.box = sender, box
+        self.sender = sender
+        self.secret = functools.lru_cache(maxsize=1000)(
+            box.decrypt
+        )  # decrypting for every request costs more CPU than signing
 
     async def handle(self, job: dict[str, Any]) -> Outcome:
         body = bytes(job["body"])
@@ -63,7 +66,7 @@ class HttpConsumer:
             **job["headers"],
             "webhook-id": msg_id,
             "webhook-timestamp": str(now),
-            "webhook-signature": signatures.sign_standard(self.box.decrypt(job["secret"]), msg_id, now, body),
+            "webhook-signature": signatures.sign_standard(self.secret(job["secret"]), msg_id, now, body),
             "surge-source": job["source"],
             "surge-delivery-id": str(job["id"]),
             "surge-attempt": str(job["attempts"]),
@@ -76,8 +79,8 @@ class HttpConsumer:
         except TimeoutError:
             # We do not know whether the receiver processed it. At-least-once means: send it again.
             return Outcome(False, f"no answer within {job['timeout_s']:g} s; the receiver may have processed it")
-        except (httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException, OSError) as e:
-            return Outcome(False, f"{type(e).__name__}: {e}"[:500])
+        except NoConnection as e:
+            return Outcome(False, f"no connection: {e}")
         if 200 <= res.status < 300:
             return Outcome(True, status_code=res.status, response_body=res.body)
         # 410 Gone means "stop sending". Everything else is retried, 4xx too: a wrong path or an expired

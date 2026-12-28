@@ -49,7 +49,7 @@
             "description": "No usable event id"
           },
           "503": {
-            "description": "Refused on purpose, nothing was stored; send again after Retry-After"
+            "description": "Not accepted; send the same event again after Retry-After"
           }
         }
       }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full benchmark (about 8 minutes): starts the stack with a fixed CPU budget, runs k6 inside the compose
+# Full benchmark (about 7 minutes): starts the stack with a fixed CPU budget, runs k6 inside the compose
 # network, reads the results from Prometheus and the API. Output: loadtest/results/
 # Exit code: 0 = every threshold held and nothing is missing, 1 = not, anything else = the test itself broke.
 # SHORT=1 runs every scenario for 10 s: it checks the script, the numbers are not useful.
@@ -34,8 +34,8 @@ k6run() {  # name rate duration max_refused_rate p95_ms
   START=$(date +%s)
   docker run --rm --network "$NET" -v "$PWD/loadtest:/lt:ro" -v "$OUT:/out" -e BASE=http://lb:8080 \
     -e API_KEY="$SURGE_BOOTSTRAP_API_KEY" -e RECEIVER_SECRET="$RECEIVER_SECRET" \
-    -e RUN="$1-$(date +%s)" -e RATE="$2" -e DURATION="$duration" -e MAX_REFUSED="$4" -e P95_MS="$5" \
-    grafana/k6:0.54.0 run --quiet --summary-export "/out/$1-k6.json" /lt/k6.js > "$OUT/$1-k6.txt" 2>&1 || code=$?
+    -e RUN="$1-$(date +%s)" -e RATE="$2" -e DURATION="$duration" -e MAX_REFUSED="$4" -e P95_MS="$5" -e LOG_IDS=1 \
+    grafana/k6:0.54.0 run --quiet --console-output "/out/$1-ids.log" --log-format raw --summary-export "/out/$1-k6.json" /lt/k6.js > "$OUT/$1-k6.txt" 2>&1 || code=$?
   END=$(date +%s)
   check_k6 "$1" "$code" "$OUT/$1-k6.txt"
 }
@@ -56,22 +56,25 @@ cleanup
 # 5 % of the deliveries get a 500 from the receiver, so retries are always in play.
 call -X POST "http://receiver:9000/fail?rate=0.05" >/dev/null
 
-# 1) light load   2) medium load: no refusals expected, and a latency limit for accepted webhooks
-k6run steady50 50 2m 0.01 500; measure steady50
-k6run steady100 100 2m 0.01 500; measure steady100
-# 3) overload: more than this budget can take. Refusing is fine; errors and slow accepts are not.
-k6run overload300 300 1m 1 2000; measure overload300
-# 4) backpressure: workers stopped, the backlog reaches its limit (2000) and the API must refuse
+# 1) 2) 3) steady load: no refusals expected, and a latency limit for accepted webhooks
+for rate in 100 200 400; do
+  k6run "steady$rate" $rate 1m 0.01 500; measure "steady$rate"
+done
+# 4) overload: more than this budget can take. Refusing is fine; errors and slow accepts are not.
+k6run overload1000 1000 1m 1 2000; measure overload1000
+# 5) backpressure: workers stopped, the backlog reaches its limit (2000) and the API must refuse
 "${DC[@]}" stop worker
-k6run backpressure 300 30s 1 2000; measure backpressure
-# 5) recovery: workers back; time until nothing is waiting (polled about every second)
+k6run backpressure 400 30s 1 2000; measure backpressure
+# 6) recovery: workers back; time until nothing is waiting (polled about every second)
 BACKLOG=$(open_deliveries); T0=$(date +%s.%N)
 "${DC[@]}" start worker
 for _ in $(seq 1 300); do [ "$(open_deliveries)" = "0" ] && break; sleep 0.5; done
 T1=$(date +%s.%N)
 python3 -c "b=$BACKLOG; s=$T1-$T0; print('{\"backlog\": %d, \"seconds\": %.1f, \"per_s\": %.1f}' % (b, s, b/s))" | tee "$OUT/recovery.json"
-# 6) every accepted webhook must have arrived
-stats > "$OUT/final-stats.json"
+# 7) every accepted webhook must have arrived: compare the ids on all three sides
+"${DC[@]}" exec -T postgres psql -XAtq -F ' ' -U surge \
+  -c "SELECT e.external_id, replace(e.id::text, '-', ''), d.status FROM events e JOIN deliveries d ON d.event_id=e.id" > "$OUT/postgres-ids.log"
+call "http://receiver:9000/effects" > "$OUT/receiver-ids.log"
 call http://receiver:9000/received | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({k: d[k] for k in ('count','repeated')}))" > "$OUT/final-receiver.json"
 python3 loadtest/reconcile.py "$OUT" | tee "$OUT/reconcile.json" || FAILED_SCENARIOS+=("reconcile")
 finish

@@ -32,7 +32,14 @@ class Settings(BaseSettings):
     # Backpressure: refuse new events (503 + Retry-After) when this many deliveries are waiting.
     max_backlog: int = 10_000
     # Load shedding per API process: answer 503 at once instead of queueing requests for seconds.
-    max_inflight: int = 64
+    max_inflight: int = 256
+    max_inflight_mb: int = 64
+    # Group commit (app/batcher.py): at most this many webhooks in one statement, and this many statements at once.
+    store_batch: int = 200
+    store_parallel: int = 2
+    # A webhook that waits longer than this for its turn to be stored is refused with 503.
+    store_wait_s: float = 2.0
+    db_pool_size: int = 10
     db_acquire_timeout_s: float = 2.0
     stream_trim_maxlen: int = 200_000
 
@@ -40,8 +47,8 @@ class Settings(BaseSettings):
     rate_limit_per_s: float = 10.0
     rate_limit_burst: int = 50
 
-    worker_concurrency: int = 16
-    worker_batch: int = 32
+    # Deliveries in progress per worker process. Most of the time they wait for the destination, so many fit in one.
+    worker_concurrency: int = 256
     backoff_base_s: float = 5.0
     backoff_cap_s: float = 3600.0
     # How long a worker owns a delivery. Must be longer than the longest possible call.

@@ -95,6 +95,28 @@ async def test_same_message_three_times_is_one_call(env: Env, running):
     assert len(c.jobs) == 1
 
 
+async def test_garbage_message_is_dropped_and_does_not_hurt_its_neighbours(env: Env, running):
+    """Regression: an id that is not a UUID made the query fail, so the message came back forever."""
+    await env.setup()
+    await env.redis.xadd(env.s.stream, {"delivery_id": "'; not a uuid"})
+    await env.redis.xadd(env.s.stream, {"something": "else"})
+    did = await env.stored("e1")
+    running(env.worker(Script()))
+    await env.until(did, "delivered")
+    await asyncio.sleep(0.2)
+    assert (await env.redis.xpending(env.s.stream, env.s.group))["pending"] == 0
+
+
+async def test_overlapping_groups_of_claims_have_one_winner_each(env: Env):
+    await env.setup()
+    ids = await asyncio.gather(*(env.stored(f"e{i}") for i in range(40)))
+    got = await asyncio.gather(
+        *(deliveries.claim_many(env.pool, ids[i:] if i % 2 else ids[::-1], 30, f"w{i}") for i in range(8))
+    )
+    taken = [d for g in got for d in g]
+    assert sorted(taken) == sorted(ids)
+
+
 async def test_two_claims_at_the_same_moment_have_one_winner(env: Env):
     await env.setup()
     did = await env.stored("e1")

@@ -3,10 +3,9 @@
 import asyncio
 import socket
 
-import httpcore
 import pytest
 
-from app.egress import KEEP_BODY, Allow, BlockedDestination, Sender, check_ip, check_url
+from app.egress import KEEP_BODY, Allow, BlockedDestination, NoConnection, Sender, check_ip, check_url
 
 NONE = Allow("")
 
@@ -64,6 +63,8 @@ def test_allow_list_opens_private_hosts_but_never_metadata():
         "https://169.254.169.254/latest/meta-data/",
         "https://example.com:99999/",
         "http://receiver.evil.com/",
+        "https://2130706433/",  # 127.0.0.1 as one number
+        "https://127.1/",
     ],
 )
 def test_bad_urls(url):
@@ -129,6 +130,49 @@ async def test_one_private_address_among_public_ones_blocks_the_host(monkeypatch
         await post(Sender(NONE), "https://mixed.example/")
 
 
+async def test_address_that_skips_the_lookup_is_still_checked(monkeypatch):
+    """aiohttp does not resolve a literal IP address, so the check at the socket has to catch it."""
+    monkeypatch.setattr("app.egress.check_url", lambda url, allow: None)
+    async with Server(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n") as srv:
+        for host in ("127.0.0.1", "[::ffff:127.0.0.1]"):
+            with pytest.raises(BlockedDestination, match="non-public"):
+                await post(Sender(NONE), f"http://{host}:{srv.port}/")
+        assert srv.requests == []
+
+
+async def test_nothing_is_added_and_header_bytes_stay_the_same():
+    async with Server(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n") as srv:
+        sender = Sender(Allow("localhost"))
+        await sender.post(f"http://localhost:{srv.port}/a%2Fb?x=%2B", {"x-note": "Stani\xc5\xa1i\xc4\x87"}, b"hi", 2)
+        await sender.aclose()
+        lines = srv.requests[0].split(b"\r\n")
+        assert lines[0] == b"POST /a%2Fb?x=%2B HTTP/1.1"
+        assert "x-note: Stanišić".encode() in lines
+        names = {line.split(b":")[0].lower() for line in lines[1:] if line}
+        assert names == {b"host", b"x-note", b"content-length"}
+
+
+async def test_connection_cut_without_an_answer_is_retryable():
+    async with Server(b"") as srv:
+        with pytest.raises(NoConnection):
+            await post(Sender(Allow("localhost")), f"http://localhost:{srv.port}/")
+
+
+async def test_pinned_name_is_resolved_once(monkeypatch):
+    """The simulator proves who owns a host and then talks to that same machine, even if DNS changes meanwhile."""
+    answers = iter(["127.0.0.1", "10.0.0.9"])
+
+    async def rebinding(host, port, **_):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (next(answers), port))]
+
+    async with Server(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") as srv:
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", rebinding)
+        s = Sender(Allow("app"), pin=True)
+        for _ in range(2):
+            assert (await s.post(f"http://app:{srv.port}/", {}, b"", 2)).status == 200
+        await s.aclose()
+
+
 async def test_redirect_is_returned_not_followed():
     answer = b"HTTP/1.1 302 Found\r\nlocation: http://169.254.169.254/\r\ncontent-length: 0\r\n\r\n"
     async with Server(answer) as srv:
@@ -157,5 +201,5 @@ async def test_status_counts_even_if_the_body_never_ends():
 
 
 async def test_unknown_host_is_a_retryable_connection_error():
-    with pytest.raises(httpcore.ConnectError, match="cannot resolve"):
+    with pytest.raises(NoConnection, match="cannot resolve"):
         await post(Sender(NONE), "https://does-not-exist.invalid/")

@@ -13,6 +13,7 @@ import httpx
 import pytest
 from redis.asyncio import Redis
 
+from app import deliveries
 from app.consumers import TriageConsumer
 from app.llm import MockProvider
 from app.models import Triage
@@ -130,6 +131,44 @@ async def test_duplicates_and_rejections_store_nothing(env: Env):
     assert len((await env.call("GET", "/events", 200))["items"]) == 1
 
 
+async def test_two_hundred_copies_of_ten_events_at_once_are_stored_once(env: Env):
+    """Copies meet inside one statement and in two statements at the same time; neither may fail or deadlock."""
+    await env.setup()
+    got = await asyncio.gather(*(env.send(f"e{i % 10}") for i in range(200)))
+    assert sorted(r.status_code for r in got) == [200] * 190 + [202] * 10
+    for i in range(10):
+        assert len({r.json()["id"] for r in got[i::10]}) == 1  # every copy gets the id of the stored one
+    assert len((await env.call("GET", "/events", 200))["items"]) == 10
+
+
+async def test_same_batch_from_two_api_processes_does_not_deadlock(env: Env):
+    await env.setup()
+    source = (await env.call("GET", "/sources", 200))[0]["id"]
+    events = [deliveries.NewEvent(source, f"e{i}", "t", {}, b"{}", None) for i in range(200)]
+    results = await asyncio.gather(
+        *(deliveries.store_events(env.pool, order) for order in (events, events[::-1]) for _ in range(3))
+    )
+    created = [x for r in results for x in r if x.created]
+    assert len(created) == 200 and all(len(x.delivery_ids) == 1 for x in created)
+
+
+async def test_postgres_that_does_not_answer_means_503_and_not_500(env: Env):
+    await env.setup()
+    env.app.state.store.s = env.s.model_copy(update={"store_wait_s": 0.2})
+    async with env.pool.connection() as c, c.transaction():
+        await c.execute("LOCK TABLE events IN ACCESS EXCLUSIVE MODE")
+        # 30 webhooks, more than two statements can hold, so the rest waits in the line and is refused quickly
+        env.app.state.store.writes.max_items = 5
+        waiting = [asyncio.create_task(env.send(f"e{i}")) for i in range(30)]
+        await asyncio.sleep(1)
+        early = [t.result() for t in waiting if t.done()]
+        assert len(early) >= 20 and {(r.status_code, r.headers["retry-after"]) for r in early} == {(503, "2")}
+    late = [r for r in await asyncio.gather(*waiting) if r.status_code == 202]
+    assert late and len(late) == 30 - len(early)  # what was in the two running statements finished after the lock
+    stored = {e["id"] for e in (await env.call("GET", "/events?limit=100", 200))["items"]}
+    assert stored == {r.json()["id"] for r in late}  # refused = really not stored
+
+
 async def test_same_event_id_from_two_sources_is_two_events(env: Env):
     await env.setup(source="shop")
     await env.setup(source="crm")
@@ -150,7 +189,7 @@ async def test_fan_out_one_broken_destination_does_not_stop_the_other(env: Env, 
     by_name = {d["destination"]: d for d in (await env.call("GET", f"/events/{r.json()['id']}", 200))["deliveries"]}
     await env.until(by_name["good"]["id"], "delivered")
     dead = await env.until(by_name["shop-app"]["id"], "dead")
-    assert "ConnectError" in dead["last_error"]
+    assert "no connection" in dead["last_error"]
 
 
 async def test_destination_that_moved_to_a_private_address_is_blocked_at_send_time(env: Env, running):
@@ -164,13 +203,14 @@ async def test_destination_that_moved_to_a_private_address_is_blocked_at_send_ti
 
 async def test_accepts_webhooks_while_redis_is_down(env: Env, running):
     await env.setup()
-    good = env.redis
-    env.app.state.redis = Redis.from_url("redis://127.0.0.1:1/0")
+    st, good = env.app.state, env.redis
+    st.redis = st.store.redis = Redis.from_url("redis://127.0.0.1:1/0")
     r = await env.send("e1")
     assert r.status_code == 202
+    await st.store.close()  # wait for the background part: enqueue fails, the row becomes 'pending'
     ready = await env.http.get("/readyz")
     assert ready.status_code == 200 and ready.json()["redis"].startswith("down")
-    env.app.state.redis = good
+    st.redis = st.store.redis = good
     ev = await env.call("GET", f"/events/{r.json()['id']}", 200)
     did = ev["deliveries"][0]["id"]
     assert ev["deliveries"][0]["status"] == "pending"
@@ -185,7 +225,8 @@ async def test_backpressure_refuses_before_storing(env: Env):
     await env.setup()
     codes = []
     for i in range(3):
-        env.app.state.backlog.at = 0  # skip the 200 ms cache
+        await env.app.state.store.close()  # the message of the previous webhook is in Redis
+        await env.app.state.backlog.refresh(env.redis, env.s)  # do not wait for the 200 ms cache
         codes.append((await env.send(f"e{i}")).status_code)
     assert codes == [202, 202, 503]
     assert len((await env.call("GET", "/events", 200))["items"]) == 2

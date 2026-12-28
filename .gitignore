@@ -8,3 +8,4 @@ __pycache__/
 *.egg-info/
 build/
 loadtest/results/*-k6.txt
+loadtest/results/*-ids.log

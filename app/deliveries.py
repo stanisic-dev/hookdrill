@@ -1,6 +1,6 @@
 """The delivery state machine.
 
-    pending -> queued -> delivering -> delivered
+    queued (-> pending while Redis is down) -> delivering -> delivered
                           |    ^
                           v    | next_attempt_at reached
                         retrying              delivering -> dead (no attempts left, or retrying is pointless)
@@ -13,11 +13,11 @@ delivery_attempts is written by the same statement, so state and history cannot 
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
-
-from psycopg.types.json import Jsonb
 
 from .db import Pool
 
@@ -32,73 +32,130 @@ class NewEvent:
     trace_id: str | None
 
 
-async def store_event(pool: Pool, ev: NewEvent) -> tuple[str, bool, list[str]]:
-    """Stores the event and one delivery per route, all or nothing. Returns (event id, created, delivery ids).
-    created=False: this source already sent this event id."""
+@dataclass(frozen=True)
+class Stored:
+    event_id: str
+    created: bool  # False: this source already sent this event id
+    delivery_ids: list[str]
+
+
+async def store_events(pool: Pool, events: Sequence[NewEvent]) -> list[Stored]:
+    """Stores events and one delivery per route in ONE statement: one round trip, one commit, all or nothing.
+    A repeated event is not an error, also when both copies are in the same batch.
+
+    The rows are sorted by their unique key. Two API processes that insert the same events at the same moment then
+    wait for each other in the same order; in random order they could block each other forever (deadlock).
+    New deliveries start as 'queued', because the caller enqueues them right after this commit. It changes them to
+    'pending' if that fails; if it dies in between, lost_work() finds them after requeue_after_s."""
+    new = [(str(uuid.uuid4()), ev, i) for i, ev in enumerate(events)]
+    new.sort(key=lambda n: (n[1].source_id, n[1].external_id))
     async with pool.connection() as c:
         cur = await c.execute(
             """WITH ev AS (
                    INSERT INTO events (id, source_id, external_id, type, headers, body, trace_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s)
+                   SELECT id, source_id, external_id, type, headers::jsonb, body, trace_id
+                   FROM unnest(%s::uuid[], %s::uuid[], %s::text[], %s::text[], %s::text[], %s::bytea[], %s::text[])
+                        WITH ORDINALITY AS n(id, source_id, external_id, type, headers, body, trace_id, pos)
+                   ORDER BY pos
                    ON CONFLICT (source_id, external_id) DO NOTHING
                    RETURNING id, source_id),
                d AS (
-                   INSERT INTO deliveries (event_id, destination_id)
-                   SELECT ev.id, r.destination_id FROM ev JOIN routes r ON r.source_id = ev.source_id
-                   RETURNING id)
-               SELECT (SELECT id FROM ev) AS event_id, ARRAY(SELECT id FROM d) AS delivery_ids""",
-            (str(uuid.uuid4()), ev.source_id, ev.external_id, ev.type, Jsonb(ev.headers), ev.body, ev.trace_id),
+                   INSERT INTO deliveries (event_id, destination_id, status)
+                   SELECT ev.id, r.destination_id, 'queued' FROM ev JOIN routes r ON r.source_id = ev.source_id
+                   RETURNING id, event_id)
+               SELECT ev.id, ARRAY(SELECT d.id FROM d WHERE d.event_id = ev.id) AS delivery_ids FROM ev""",
+            (
+                [n[0] for n in new],
+                [n[1].source_id for n in new],
+                [n[1].external_id for n in new],
+                [n[1].type for n in new],
+                [json.dumps(n[1].headers) for n in new],
+                [n[1].body for n in new],
+                [n[1].trace_id for n in new],
+            ),
         )
-        row = await cur.fetchone()
-        if row and row["event_id"]:
-            return str(row["event_id"]), True, [str(d) for d in row["delivery_ids"]]
-        cur = await c.execute(
-            "SELECT id FROM events WHERE source_id=%s AND external_id=%s", (ev.source_id, ev.external_id)
+        created = {str(r["id"]): [str(d) for d in r["delivery_ids"]] for r in await cur.fetchall()}
+        seen: dict[tuple[str, str], str] = {}
+        if repeated := [n[1] for n in new if n[0] not in created]:
+            cur = await c.execute(
+                "SELECT id, source_id, external_id FROM events WHERE (source_id, external_id) IN "
+                "(SELECT * FROM unnest(%s::uuid[], %s::text[]))",
+                ([e.source_id for e in repeated], [e.external_id for e in repeated]),
+            )
+            seen = {(str(r["source_id"]), r["external_id"]): str(r["id"]) for r in await cur.fetchall()}
+    answers = {
+        i: Stored(id_, True, created[id_])
+        if id_ in created
+        else Stored(seen[(ev.source_id, ev.external_id)], False, [])
+        for id_, ev, i in new
+    }
+    return [answers[i] for i in range(len(events))]
+
+
+async def mark_pending(pool: Pool, ids: list[str]) -> None:
+    """Their message could not be sent (Redis is down): the reconciler picks them up after 10 seconds."""
+    async with pool.connection() as c:
+        await c.execute(
+            "UPDATE deliveries SET status='pending', updated_at=now() WHERE id IN "
+            "(SELECT id FROM deliveries WHERE id = ANY(%s::uuid[]) AND status='queued' ORDER BY id FOR UPDATE)",
+            (ids,),
         )
-        row = await cur.fetchone()
-        assert row is not None
-        return str(row["id"]), False, []
 
 
 async def mark_queued(pool: Pool, ids: list[str]) -> None:
     async with pool.connection() as c:
         await c.execute(
-            "UPDATE deliveries SET status='queued', updated_at=now() WHERE id = ANY(%s::uuid[]) AND status='pending'",
+            "UPDATE deliveries SET status='queued', updated_at=now() WHERE id IN "
+            "(SELECT id FROM deliveries WHERE id = ANY(%s::uuid[]) AND status='pending' ORDER BY id FOR UPDATE)",
             (ids,),
         )
 
 
-async def claim(pool: Pool, delivery_id: str, lease_s: float, worker: str) -> dict[str, Any] | None:
-    """Take ownership of a delivery, or None if that is not allowed right now. Allowed when it is:
+async def claim_many(pool: Pool, ids: Sequence[str], lease_s: float, worker: str) -> dict[str, dict[str, Any]]:
+    """Take ownership of deliveries; ids that may not be taken right now are missing in the answer. Allowed when it is:
     - waiting (pending/queued),
     - 'retrying' and its time has come (a duplicate message cannot skip the backoff),
     - 'delivering' but the lease ran out (the worker died or hangs).
-    Also closes the history row of a worker that lost its lease and opens a new one."""
+    Also closes the history row of a worker that lost its lease and opens a new one.
+
+    Rows are locked in id order, so two workers with overlapping lists cannot deadlock. This is the one commit
+    that does not wait for the disk (synchronous_commit=off): if Postgres crashes in the next moment and forgets the
+    claim, the delivery is simply waiting again. Nobody was promised anything yet."""
     async with pool.connection() as c:
         cur = await c.execute(
-            """WITH c AS (
-                   UPDATE deliveries
-                   SET status='delivering', attempts=attempts+1, lease=%(lease)s,
-                       lease_until=now() + make_interval(secs => %(lease_s)s), next_attempt_at=NULL, updated_at=now()
-                   WHERE id=%(id)s AND (status IN ('pending', 'queued')
+            """WITH fast AS MATERIALIZED (SELECT set_config('synchronous_commit', 'off', true)),
+               free AS (
+                   SELECT id FROM deliveries
+                   WHERE id = ANY(%(ids)s::uuid[]) AND (status IN ('pending', 'queued')
                                     OR (status='retrying' AND next_attempt_at <= now())
                                     OR (status='delivering' AND lease_until < now()))
-                   RETURNING id, event_id, destination_id, round, attempts, lease),
+                   ORDER BY id FOR UPDATE),
+               c AS (
+                   UPDATE deliveries d
+                   SET status='delivering', attempts=attempts+1, lease=gen_random_uuid(),
+                       lease_until=now() + make_interval(secs => %(lease_s)s), next_attempt_at=NULL, updated_at=now()
+                   FROM free WHERE d.id=free.id
+                   RETURNING d.id, d.event_id, d.destination_id, d.round, d.attempts, d.lease),
                lost AS (
                    UPDATE delivery_attempts a
                    SET outcome='abandoned', error='the worker stopped or lost its lease; the request may have arrived'
-                   FROM c WHERE a.delivery_id=c.id AND a.outcome='started'),
+                   FROM c WHERE a.delivery_id=c.id AND a.round=c.round AND a.attempt=c.attempts-1
+                                AND a.outcome='started'),
                opened AS (
                    INSERT INTO delivery_attempts (delivery_id, round, attempt, lease, worker)
                    SELECT id, round, attempts, lease, %(worker)s FROM c)
                SELECT c.id, c.event_id, c.round, c.attempts, c.lease,
                       e.external_id, e.type, e.headers, e.body, e.trace_id, e.received_at, s.name AS source,
                       d.name AS destination, d.kind, d.url, d.secret, d.timeout_s, d.max_attempts, d.archived_at
-               FROM c JOIN events e ON e.id=c.event_id JOIN sources s ON s.id=e.source_id
+               FROM fast, c JOIN events e ON e.id=c.event_id JOIN sources s ON s.id=e.source_id
                       JOIN destinations d ON d.id=c.destination_id""",
-            {"lease": str(uuid.uuid4()), "lease_s": lease_s, "id": delivery_id, "worker": worker},
+            {"ids": list(ids), "lease_s": lease_s, "worker": worker},
         )
-        return await cur.fetchone()
+        return {str(r["id"]): r for r in await cur.fetchall()}
+
+
+async def claim(pool: Pool, delivery_id: str, lease_s: float, worker: str) -> dict[str, Any] | None:
+    return (await claim_many(pool, [delivery_id], lease_s, worker)).get(delivery_id)
 
 
 async def why_not(pool: Pool, delivery_id: str) -> tuple[str | None, float]:
@@ -113,62 +170,76 @@ async def why_not(pool: Pool, delivery_id: str) -> tuple[str | None, float]:
         return (str(row["status"]), float(row["due_in"] or 0)) if row else (None, 0.0)
 
 
-async def settle(
-    pool: Pool,
-    delivery_id: str,
-    lease: str,
-    status: str,
-    outcome: str,
-    *,
-    error: str | None = None,
-    status_code: int | None = None,
-    response_body: str | None = None,
-    duration_ms: int | None = None,
-    result: dict[str, Any] | None = None,
-    retry_in_s: float | None = None,
-) -> float | None:
-    """Record how a try ended: status is 'delivered', 'retrying' or 'dead'. Works only with the current lease.
+@dataclass(frozen=True)
+class Settlement:
+    """How one try ended. status: 'delivered', 'retrying' or 'dead'; outcome: the word for the history."""
 
-    Returns seconds since the event was received, or None if another worker took over meanwhile. In that
-    case the delivery is left alone, but the history row says 'late': the call did happen."""
+    delivery_id: str
+    lease: str
+    status: str
+    outcome: str
+    error: str | None = None
+    status_code: int | None = None
+    response_body: str | None = None
+    duration_ms: int | None = None
+    result: dict[str, Any] | None = None
+    retry_in_s: float | None = None
+
+
+async def settle_many(pool: Pool, items: Sequence[Settlement]) -> list[float | None]:
+    """Record how tries ended. Works only with the current lease.
+
+    Returns for each one the seconds since the event was received, or None if another worker took over meanwhile. In
+    that case the delivery is left alone, but the history row says 'late': the call did happen."""
     async with pool.connection() as c:
         cur = await c.execute(
-            """WITH d AS (
-                   UPDATE deliveries
-                   SET status=%(status)s, last_error=%(error)s, last_status=%(code)s, result=%(result)s,
-                       next_attempt_at=now() + make_interval(secs => %(retry)s), lease_until=NULL, updated_at=now(),
-                       finished_at=CASE WHEN %(status)s='retrying' THEN NULL ELSE now() END
-                   WHERE id=%(id)s AND status='delivering' AND lease=%(lease)s
-                   RETURNING event_id),
+            """WITH n AS MATERIALIZED (
+                   SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::text[], %s::text[], %s::text[], %s::int[],
+                                        %s::text[], %s::int[], %s::text[], %s::float8[])
+                        AS n(id, lease, status, outcome, error, code, body, ms, result, retry)),
+               mine AS (
+                   SELECT d.id FROM deliveries d JOIN n ON n.id=d.id AND n.lease=d.lease
+                   WHERE d.status='delivering' ORDER BY d.id FOR UPDATE OF d),
+               d AS (
+                   UPDATE deliveries d
+                   SET status=n.status, last_error=n.error, last_status=n.code, result=n.result::jsonb,
+                       next_attempt_at=now() + make_interval(secs => n.retry), lease_until=NULL, updated_at=now(),
+                       finished_at=CASE WHEN n.status='retrying' THEN NULL ELSE now() END
+                   FROM n JOIN mine ON mine.id=n.id WHERE d.id=n.id AND d.lease=n.lease
+                   RETURNING d.id, d.lease, d.event_id),
                a AS (
-                   UPDATE delivery_attempts
-                   SET outcome=CASE WHEN EXISTS (SELECT 1 FROM d) THEN %(outcome)s ELSE 'late' END,
-                       error=%(error)s, status_code=%(code)s, response_body=%(body)s, duration_ms=%(ms)s
-                   WHERE delivery_id=%(id)s AND lease=%(lease)s)
-               SELECT EXTRACT(EPOCH FROM (now() - e.received_at))::float AS age
+                   UPDATE delivery_attempts a
+                   SET outcome=CASE WHEN EXISTS (SELECT 1 FROM d WHERE d.lease=n.lease) THEN n.outcome ELSE 'late' END,
+                       error=n.error, status_code=n.code, response_body=n.body, duration_ms=n.ms
+                   FROM n WHERE a.delivery_id=n.id AND a.lease=n.lease)
+               SELECT d.lease, EXTRACT(EPOCH FROM (now() - e.received_at))::float AS age
                FROM d JOIN events e ON e.id=d.event_id""",
-            {
-                "id": delivery_id,
-                "lease": lease,
-                "status": status,
-                "outcome": outcome,
-                "error": error[:500] if error else None,
-                "code": status_code,
-                "body": response_body,
-                "ms": duration_ms,
-                "result": Jsonb(result) if result is not None else None,
-                "retry": retry_in_s,
-            },
+            (
+                [x.delivery_id for x in items],
+                [x.lease for x in items],
+                [x.status for x in items],
+                [x.outcome for x in items],
+                [x.error.replace("\x00", "")[:500] if x.error else None for x in items],
+                [x.status_code for x in items],
+                [x.response_body for x in items],
+                [x.duration_ms for x in items],
+                [json.dumps(x.result) if x.result is not None else None for x in items],
+                [x.retry_in_s for x in items],
+            ),
         )
-        row = await cur.fetchone()
-        return float(row["age"]) if row else None
+        ages = {str(r["lease"]): float(r["age"]) for r in await cur.fetchall()}
+        return [ages.get(x.lease) for x in items]
+
+
+async def settle(pool: Pool, delivery_id: str, lease: str, status: str, outcome: str, **more: Any) -> float | None:
+    return (await settle_many(pool, [Settlement(delivery_id, lease, status, outcome, **more)]))[0]
 
 
 async def lost_work(pool: Pool, requeue_after_s: float, limit: int = 500) -> list[dict[str, Any]]:
     """Deliveries whose Redis message is missing. Postgres knows they are unfinished, so they are enqueued again:
-    - pending for 10 s: Redis was down when the webhook arrived;
+    - pending for 10 s: Redis was down when the webhook arrived, or a replay was not enqueued;
     - retrying, 60 s past its time: the retry entry was lost;
-    - queued or delivering, untouched for long: the message was lost, or the worker is gone.
+    - queued or delivering, untouched for long: the message was lost, or the API or the worker died.
     Extra messages are harmless, claim() decides. updated_at is touched so that each one is picked up
     at most once per period."""
     async with pool.connection() as c:

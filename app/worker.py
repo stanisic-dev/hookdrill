@@ -1,9 +1,12 @@
 """Worker: takes delivery ids from the stream and brings each delivery one step further.
 
 The queue is at-least-once: a message can arrive twice, or arrive while another worker still has the delivery.
-deliveries.claim() lets one worker at a time through. What it can NOT do is make the outgoing HTTP call
+deliveries.claim_many() lets one worker at a time through. What it can NOT do is make the outgoing HTTP call
 exactly-once: if a worker dies after the receiver answered but before the result is stored, the call is
 repeated. That is why every request carries a stable webhook-id the receiver can deduplicate on.
+
+Every delivery is its own small task, but their database writes are collected (app/batcher.py): claims with
+claims, results with results. A delivery still moves on only after ITS write is committed.
 
 Background loops in every worker:
   - move_due:  retry ZSET -> stream when the backoff is over (atomic Lua)
@@ -20,13 +23,15 @@ import os
 import signal
 import socket
 import time
-from collections.abc import Mapping
+import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from prometheus_client import start_http_server
 from redis.asyncio import Redis
 
 from . import db, deliveries, metrics, queue
+from .batcher import Batcher
 from .config import Settings, get_settings
 from .consumers import Consumer, HttpConsumer, Outcome, TriageConsumer
 from .crypto import SecretBox
@@ -44,13 +49,39 @@ class Worker:
         self.name = name or f"{socket.gethostname()}-{os.getpid()}"
         self.tasks: set[asyncio.Task[None]] = set()
         self.stop = asyncio.Event()
+        # Two statements at once: while one waits for the disk, the next one can already be filled and sent.
+        self.claims = Batcher(self._claim, s.worker_concurrency, parallel=2)
+        self.results = Batcher(self._settle, s.worker_concurrency, parallel=2)
+        self.acks = Batcher(self._ack, 500)
+
+    # ---------------------------------------------------------------- grouped writes
+    async def _claim(self, ids: Sequence[str]) -> list[dict[str, Any] | None]:
+        jobs = await deliveries.claim_many(self.pool, ids, self.s.lease_s, self.name)
+        # pop: when the same id is twice in one group, only the first message gets the job.
+        return [jobs.pop(i, None) for i in ids]
+
+    async def _settle(self, items: Sequence[deliveries.Settlement]) -> list[float | None]:
+        metrics.settle_batch.observe(len(items))
+        return await deliveries.settle_many(self.pool, items)
+
+    async def _ack(self, msg_ids: Sequence[str]) -> list[None]:
+        await queue.ack(self.r, self.s.stream, self.s.group, msg_ids)
+        return [None] * len(msg_ids)
 
     # ---------------------------------------------------------------- one message
     async def handle(self, msg_id: str, fields: dict[str, str]) -> None:
         t0 = time.perf_counter()
         delivery_id, outcome, ack = fields.get("delivery_id", ""), "error", False
         try:
-            job = await deliveries.claim(self.pool, delivery_id, self.s.lease_s, self.name)
+            try:
+                delivery_id = str(uuid.UUID(delivery_id))
+            except ValueError:
+                # Not one of our messages. Leaving it unacknowledged would bring it back forever.
+                log.error("message.garbage", msg_id=msg_id, delivery_id=delivery_id[:100])
+                outcome = "garbage"
+                await self.acks.submit(msg_id)
+                return
+            job = await self.claims.submit(delivery_id)
             if job:
                 metrics.inflight.inc()
                 try:
@@ -68,7 +99,7 @@ class Worker:
             # Ack only after the result is in Postgres. If we die before this line, the message stays
             # pending in Redis and another worker takes it over.
             if ack:
-                await self.r.xack(self.s.stream, self.s.group, msg_id)
+                await self.acks.submit(msg_id)
         except Exception as e:  # noqa: BLE001 - not acked, so the message comes back later
             log.error("delivery.crash", delivery_id=delivery_id, error=f"{type(e).__name__}: {e}")
         finally:
@@ -110,25 +141,28 @@ class Worker:
         ctx = {"delivery_id": did, "destination": job["destination"], "attempt": n}
 
         if out.ok:
-            age = await deliveries.settle(self.pool, did, lease, "delivered", "success", result=out.result, **took)
+            age = await self.results.submit(
+                deliveries.Settlement(did, lease, "delivered", "success", result=out.result, **took)
+            )
             if age is None:
                 return "late"
             if job["round"] == 1:
                 metrics.e2e_seconds.observe(age)
-            log.info("delivery.delivered", **ctx, status=out.status_code)
+            log.debug("delivery.delivered", **ctx, status=out.status_code)
             return "delivered"
 
         if out.retry and n < job["max_attempts"]:
             delay = next_delay(n, s.backoff_base_s, s.backoff_cap_s, out.retry_after_s)
             # The deadline is stored in Postgres first. If Redis fails now, the reconciler finds it there.
-            if await deliveries.settle(self.pool, did, lease, "retrying", history, retry_in_s=delay, **took) is None:
+            retry = deliveries.Settlement(did, lease, "retrying", history, retry_in_s=delay, **took)
+            if await self.results.submit(retry) is None:
                 return "late"
             await queue.schedule_retry(self.r, s.retry_zset, did, delay)
             metrics.retries.inc()
             log.info("delivery.retry", **ctx, delay_s=round(delay, 2), error=out.error)
             return "retry"
 
-        if await deliveries.settle(self.pool, did, lease, "dead", history, **took) is None:
+        if await self.results.submit(deliveries.Settlement(did, lease, "dead", history, **took)) is None:
             return "late"
         # status='dead' in Postgres IS the dead-letter queue; the stream is a notification for operators.
         await queue.dead_letter(self.r, s.dlq_stream, did, out.error or "", n)
@@ -148,8 +182,7 @@ class Worker:
         if free <= 0:  # never take more than we can work on; the rest stays available to other workers
             await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
             return 0
-        count = min(free, self.s.worker_batch)
-        resp: Any = await self.r.xreadgroup(self.s.group, self.name, {self.s.stream: ">"}, count=count, block=block_ms)
+        resp: Any = await self.r.xreadgroup(self.s.group, self.name, {self.s.stream: ">"}, count=free, block=block_ms)
         n = 0
         for _stream, msgs in resp or []:
             for mid, fields in msgs:
@@ -174,13 +207,18 @@ class Worker:
         """One worker at a time (short Redis lock); running twice would be wasteful, not wrong."""
         if not await self.r.set(f"{self.s.stream}:reconcile-lock", self.name, nx=True, ex=10):
             return 0
-        rows = await deliveries.lost_work(self.pool, self.s.requeue_after_s)
-        if rows:
-            await queue.enqueue(self.r, self.s.stream, [str(r["id"]) for r in rows])
-            await deliveries.mark_queued(self.pool, [str(r["id"]) for r in rows if r["status"] == "pending"])
-            metrics.reconciled.inc(len(rows))
-            log.warning("reconcile.enqueued", count=len(rows))
-        return len(rows)
+        total, limit = 0, 1000
+        for _ in range(20):  # after an outage there can be many; the next worker continues in 15 s
+            rows = await deliveries.lost_work(self.pool, self.s.requeue_after_s, limit)
+            if rows:
+                await queue.enqueue(self.r, self.s.stream, [str(r["id"]) for r in rows])
+                await deliveries.mark_queued(self.pool, [str(r["id"]) for r in rows if r["status"] == "pending"])
+                metrics.reconciled.inc(len(rows))
+                log.warning("reconcile.enqueued", count=len(rows))
+            total += len(rows)
+            if len(rows) < limit:
+                break
+        return total
 
     async def purge_once(self) -> None:
         if self.s.retention_days > 0:
@@ -242,9 +280,9 @@ async def amain() -> None:
     setup_logging(s.log_level)
     setup_tracing(s.service_name + "-worker")
     start_http_server(s.worker_metrics_port)
-    pool = await db.open_pool(s.database_url, max_size=max(4, s.worker_concurrency + 2))
+    pool = await db.open_pool(s.database_url, max_size=s.db_pool_size)
     await db.migrate(pool)
-    r = Redis.from_url(s.redis_url)
+    r = queue.connect(s.redis_url, timeout_s=5)  # longer than the 1 s that XREADGROUP waits for new messages
     sender = Sender(Allow(s.egress_allow), max_connections=s.worker_concurrency)
     provider = make_provider(
         s.llm_provider,

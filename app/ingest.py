@@ -1,20 +1,27 @@
 """POST /webhooks/{source}: check the signature, store, enqueue, answer. No slow work happens here.
 
-load shedding -> known source? -> body size -> signature -> backpressure -> store (Postgres) -> enqueue (Redis)
+load shedding -> known source? -> body size -> signature -> backpressure -> store (Postgres) -> answer
+                                                                                          -> enqueue (Redis)
 """
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
+from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import deliveries, metrics, queue, signatures
+from .batcher import Batcher, Busy
 from .config import Settings
 from .consumers import forwardable
 from .crypto import SecretBox
@@ -38,12 +45,14 @@ async def read_capped(request: Request, limit: int) -> bytes | None:
     return bytes(buf)
 
 
+@functools.lru_cache
 def busy(retry_after_s: int) -> JSONResponse:
-    return problem(503, "busy", "not stored, send it again later", {"Retry-After": str(retry_after_s)})
+    """Built once and reused: refusing has to be cheap, because it happens when there is no CPU to spare."""
+    return problem(503, "busy", "not accepted, send it again later", {"Retry-After": str(retry_after_s)})
 
 
 class InflightLimit:
-    """Admission control: at most `limit` webhook requests in flight per process.
+    """Admission control: at most `limit` webhook requests in flight per process, and at most `max_bytes` of bodies.
 
     Over the limit the request is refused at once with 503 + Retry-After. A sender that retries
     later is better off than one whose request waits 10 s in a queue and then times out, and the
@@ -51,40 +60,88 @@ class InflightLimit:
     race-free on one event loop.
     """
 
-    def __init__(self, limit: int) -> None:
-        self.limit = limit
-        self.n = 0
+    def __init__(self, limit: int, max_bytes: int = 64 * MAX_BODY) -> None:
+        self.limit, self.max_bytes = limit, max_bytes
+        self.n = self.bytes = 0
 
-    def try_enter(self) -> bool:
-        if self.n >= self.limit:
+    def try_enter(self, size: int = 0) -> bool:
+        if self.n >= self.limit or self.bytes + size > self.max_bytes:
             return False
         self.n += 1
+        self.bytes += size
         metrics.api_inflight.set(self.n)
         return True
 
-    def leave(self) -> None:
+    def leave(self, size: int = 0) -> None:
         self.n -= 1
+        self.bytes -= size
         metrics.api_inflight.set(self.n)
 
 
 class BacklogCache:
-    """Backpressure reads Redis at most every 200 ms instead of on every request."""
+    """Backpressure needs the queue length, but no webhook waits for it: the last known value is used while one
+    background task asks Redis again, at most every 200 ms."""
 
     def __init__(self) -> None:
         self.at = 0.0
         self.total = 0
+        self.task: asyncio.Task[None] | None = None
 
-    async def get(self, r: Redis, s: Settings) -> int:
-        now = time.monotonic()
-        if now - self.at > 0.2:
-            self.at = now
-            try:
-                self.total = (await queue.backlog(r, s.stream, s.group, s.retry_zset))["total"]
-            except (RedisError, OSError) as e:
-                # Redis is down: keep accepting. Events are safe in Postgres and are enqueued later.
-                log.error("backlog.unavailable", error=str(e))
-                self.total = 0
+    def get(self, r: Redis, s: Settings) -> int:
+        if time.monotonic() - self.at > 0.2 and (self.task is None or self.task.done()):
+            self.task = asyncio.create_task(self.refresh(r, s))
         return self.total
+
+    async def refresh(self, r: Redis, s: Settings) -> None:
+        try:
+            self.total = (await queue.backlog(r, s.stream, s.group, s.retry_zset))["total"]
+        except (RedisError, OSError) as e:
+            log.warning("backlog.unavailable", error=str(e))
+            self.total = 0
+        self.at = time.monotonic()
+
+
+class Store:
+    """Webhook -> Postgres -> Redis, both in groups. The caller waits for Postgres only: from that moment the event is
+    safe, and the answer does not depend on Redis."""
+
+    def __init__(self, s: Settings, pool: Pool, redis: Redis) -> None:
+        self.s, self.pool, self.redis = s, pool, redis
+        self.writes = Batcher(self._write, s.store_batch, s.store_parallel, max_weight=8 * MAX_BODY)
+        self.messages = Batcher(self._enqueue, 1000)
+        self.sending: set[asyncio.Task[None]] = set()
+
+    async def put(self, ev: deliveries.NewEvent) -> deliveries.Stored:
+        return await self.writes.submit(ev, weight=len(ev.body), max_wait_s=self.s.store_wait_s)
+
+    async def _write(self, events: Sequence[deliveries.NewEvent]) -> list[deliveries.Stored]:
+        metrics.store_batch.observe(len(events))
+        # Postgres that does not answer: give up, so the sender gets a 503 and tries again. If the statement was
+        # committed after all, that second try is recognised as a duplicate.
+        async with asyncio.timeout(10):
+            stored = await deliveries.store_events(self.pool, events)
+        if ids := [d for x in stored for d in x.delivery_ids]:
+            t = asyncio.create_task(self.messages.submit(ids))
+            self.sending.add(t)
+            t.add_done_callback(self.sending.discard)
+        return stored
+
+    async def _enqueue(self, groups: Sequence[list[str]]) -> list[None]:
+        ids = [d for g in groups for d in g]
+        try:
+            await queue.enqueue(self.redis, self.s.stream, ids)
+        except (RedisError, OSError) as e:
+            log.error("enqueue.failed", count=len(ids), error=str(e))
+            try:
+                await deliveries.mark_pending(self.pool, ids)
+            except Exception as e2:  # noqa: BLE001 - lost_work() finds them later, still 'queued'
+                log.error("mark_pending.failed", count=len(ids), error=str(e2))
+        return [None] * len(groups)
+
+    async def close(self) -> None:
+        await self.writes.close()
+        if self.sending:
+            await asyncio.wait(self.sending)
 
 
 @dataclass(frozen=True)
@@ -121,9 +178,25 @@ class SourceCache:
         return src
 
 
-def make_router(s: Settings) -> APIRouter:
+class WebhookPath:
+    """Answers POST /webhooks/{source} in front of FastAPI. Routing, dependency handling and exception wrappers cost
+    more CPU than our own work on a webhook. The route in `make_router` keeps the endpoint in the OpenAPI document and
+    runs the same code."""
+
+    def __init__(self, app: ASGIApp, handle: Callable[[str, Request], Awaitable[Response]]) -> None:
+        self.app, self.handle = app, handle
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"].startswith("/webhooks/"):
+            name = scope["path"][len("/webhooks/") :]
+            if name and "/" not in name:
+                await (await self.handle(name, Request(scope, receive)))(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def make_router(handle: Callable[[str, Request], Awaitable[Response]]) -> APIRouter:
     router = APIRouter(tags=["webhooks"])
-    limit = InflightLimit(s.max_inflight)
 
     @router.post(
         "/webhooks/{source}",
@@ -135,22 +208,35 @@ def make_router(s: Settings) -> APIRouter:
             404: {"description": "Unknown source"},
             413: {"description": "Body larger than 1 MiB"},
             422: {"description": "No usable event id"},
-            503: {"description": "Refused on purpose, nothing was stored; send again after Retry-After"},
+            503: {"description": "Not accepted; send the same event again after Retry-After"},
         },
     )
     async def webhook(source: str, request: Request) -> Response:
-        if not limit.try_enter():
+        return await handle(source, request)
+
+    return router
+
+
+def make_handler(s: Settings) -> Callable[[str, Request], Awaitable[Response]]:
+    limit = InflightLimit(s.max_inflight, s.max_inflight_mb * MAX_BODY)
+
+    async def webhook(source: str, request: Request) -> Response:
+        declared = request.headers.get("content-length", "")
+        size = min(int(declared), MAX_BODY) if declared.isdigit() else MAX_BODY
+        if not limit.try_enter(size):
             metrics.webhooks.labels("-", "overloaded").inc()
             return busy(1)
         try:
             with tracer.start_as_current_span("webhook.receive"):
                 return await receive(source, request)
-        except PoolTimeout:
-            # Postgres is saturated: refuse quickly instead of failing with 500 after a long wait.
+        except (Busy, PoolTimeout, TimeoutError, OperationalError) as e:
+            # Postgres is saturated, slow or gone: refuse quickly instead of failing with 500 after a long wait.
+            if not isinstance(e, Busy):
+                log.error("store.failed", error=f"{type(e).__name__}: {e}")
             metrics.webhooks.labels("-", "overloaded").inc()
             return busy(2)
         finally:
-            limit.leave()
+            limit.leave(size)
 
     async def receive(name: str, request: Request) -> Response:
         t0 = time.perf_counter()
@@ -174,27 +260,18 @@ def make_router(s: Settings) -> APIRouter:
             metrics.webhooks.labels(name, "invalid").inc()
             return problem(422, "no_event_id", str(e))
 
-        if await st.backlog.get(st.redis, s) >= s.max_backlog:
+        if st.backlog.get(st.redis, s) >= s.max_backlog:
             metrics.webhooks.labels(name, "backpressure").inc()
             return busy(5)
 
-        event_id, created, ids = await deliveries.store_event(
-            st.pool,
-            deliveries.NewEvent(src.id, seen.external_id, seen.type, forwardable(headers), body, current_trace_id()),
-        )
-        # From here on the event is safe, so the answer is a success whatever happens to Redis.
-        if not created:
+        ev = deliveries.NewEvent(src.id, seen.external_id, seen.type, forwardable(headers), body, current_trace_id())
+        stored = await st.store.put(ev)
+        if not stored.created:
             metrics.webhooks.labels(name, "duplicate").inc()
-            return JSONResponse({"id": event_id, "duplicate": True}, 200)
-        if ids:
-            try:
-                await queue.enqueue(st.redis, s.stream, ids)
-                await deliveries.mark_queued(st.pool, ids)
-            except Exception as e:  # noqa: BLE001 - the reconciler enqueues it later
-                log.error("enqueue.failed", event_id=event_id, error=str(e))
+            return JSONResponse({"id": stored.event_id, "duplicate": True}, 200)
         metrics.webhooks.labels(name, "accepted").inc()
         metrics.ingest_seconds.observe(time.perf_counter() - t0)
-        log.info("webhook.accepted", source=name, event_id=event_id, type=seen.type, deliveries=len(ids))
-        return JSONResponse({"id": event_id, "duplicate": False, "deliveries": len(ids)}, 202)
+        log.debug("webhook.accepted", source=name, event_id=stored.event_id, type=seen.type)
+        return JSONResponse({"id": stored.event_id, "duplicate": False, "deliveries": len(stored.delivery_ids)}, 202)
 
-    return router
+    return webhook

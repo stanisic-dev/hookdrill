@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from importlib import resources
 
 import pytest
 from redis.asyncio import Redis
@@ -203,7 +204,8 @@ async def test_migrations_run_once_even_when_started_together(env: Env):
     async with env.pool.connection() as c:
         await c.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     done = await asyncio.gather(*(db.migrate(env.pool) for _ in range(4)))
-    assert sorted(len(d) for d in done) == [0, 0, 0, 1]
+    all_files = len(list(resources.files("app").joinpath("migrations").glob("*.sql")))
+    assert sorted(len(d) for d in done) == [0, 0, 0, all_files]  # one process did all of them, the others none
     await execute(env.pool, "UPDATE schema_migrations SET sha256='edited'")
     with pytest.raises(RuntimeError, match="was edited"):
         await db.migrate(env.pool)

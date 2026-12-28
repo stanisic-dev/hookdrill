@@ -17,14 +17,14 @@ import asyncio
 import contextlib
 import ipaddress
 import socket
-import ssl
 import time
-from collections.abc import Iterable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpcore
+import aiohttp
+from aiohttp.abc import AbstractResolver, ResolveResult
 
 IP = ipaddress.IPv4Address | ipaddress.IPv6Address
 KEEP_BODY = 1024
@@ -32,6 +32,10 @@ KEEP_BODY = 1024
 
 class BlockedDestination(Exception):
     """The URL or the address behind it is not allowed. Retrying does not help."""
+
+
+class NoConnection(Exception):
+    """No HTTP answer: unknown host, refused, or the connection broke. The receiver may still have done the work."""
 
 
 class Allow:
@@ -72,6 +76,14 @@ def check_ip(address: str, host: str, allow: Allow) -> None:
         raise BlockedDestination(f"{host} resolves to the non-public address {ip} (see SURGE_EGRESS_ALLOW)")
 
 
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def check_url(url: str, allow: Allow) -> None:
     """Checks that need no DNS: used when a destination is saved, so mistakes show up immediately."""
     try:
@@ -83,6 +95,9 @@ def check_url(url: str, allow: Allow) -> None:
         raise BlockedDestination("URL must start with https:// (or http:// for an allowed private host)")
     if u.username or u.password:
         raise BlockedDestination("URL must not contain a user name or password")
+    if host.replace(".", "").isdigit() and not _is_ip(host):
+        # 2130706433 and 127.1 are old ways to write 127.0.0.1; no honest URL looks like that.
+        raise BlockedDestination(f"{host} is not a valid host name or address")
     trusted = host.lower() in allow.hosts
     with contextlib.suppress(ValueError):  # ValueError = a name, not a literal address
         ip = ipaddress.ip_address(host)
@@ -92,41 +107,52 @@ def check_url(url: str, allow: Allow) -> None:
         raise BlockedDestination("plain http is only allowed for hosts in SURGE_EGRESS_ALLOW")
 
 
-class GuardedBackend(httpcore.AsyncNetworkBackend):
-    """Opens TCP connections for httpcore, but only to addresses that passed check_ip."""
+class Guard(AbstractResolver):
+    """Looks names up for aiohttp, and has the last word on every address before a socket is opened."""
 
-    def __init__(self, allow: Allow) -> None:
+    def __init__(self, allow: Allow, pin: bool = False) -> None:
         self.allow = allow
-        self.inner = httpcore.AnyIOBackend()
+        self.approved: set[str] = set()
+        # pin: the first answer from DNS counts for the whole life of this object (used by the simulator).
+        self.pinned: dict[str, list[str]] | None = {} if pin else None
 
-    async def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,  # noqa: ASYNC109 - the signature is defined by httpcore
-        local_address: str | None = None,
-        socket_options: Iterable[Any] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        try:
-            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except OSError as e:
-            raise httpcore.ConnectError(f"cannot resolve {host}") from e
-        addresses = list(dict.fromkeys(str(i[4][0]) for i in infos))
+    async def resolve(self, host: str, port: int = 0, family: Any = socket.AF_UNSPEC) -> list[ResolveResult]:
+        addresses = self.pinned.get(host, []) if self.pinned is not None else []
+        if not addresses:
+            try:
+                infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            except OSError as e:
+                raise NoConnection(f"cannot resolve {host}") from e
+            addresses = list(dict.fromkeys(str(i[4][0]) for i in infos))
         for a in addresses:
             check_ip(a, host, self.allow)
-        error: Exception | None = None
-        for a in addresses:
-            try:
-                return await self.inner.connect_tcp(a, port, timeout, local_address, socket_options)
-            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
-                error = e
-        raise error or httpcore.ConnectError(f"no address for {host}")
+        if self.pinned is not None:
+            self.pinned[host] = addresses
+        if len(self.approved) > 10_000:
+            self.approved.clear()
+        self.approved.update(addresses)
+        return [
+            ResolveResult(
+                hostname=host,
+                host=a,
+                port=port,
+                family=socket.AF_INET6 if ":" in a else socket.AF_INET,
+                proto=0,
+                flags=socket.AI_NUMERICHOST,
+            )
+            for a in addresses
+        ]
 
-    async def connect_unix_socket(self, *args: Any, **kwargs: Any) -> httpcore.AsyncNetworkStream:
-        raise BlockedDestination("unix sockets are not allowed")
+    def open_socket(self, addr_info: Any) -> socket.socket:
+        """aiohttp calls this with the final address, whatever way it got there: also for a URL with an IP address
+        in it, which is never resolved."""
+        family, type_, proto, _, address = addr_info
+        if str(address[0]) not in self.approved:
+            check_ip(str(address[0]), str(address[0]), self.allow)
+        return socket.socket(family, type_, proto)
 
-    async def sleep(self, seconds: float) -> None:
-        await asyncio.sleep(seconds)
+    async def close(self) -> None:
+        pass
 
 
 @dataclass(frozen=True)
@@ -137,45 +163,78 @@ class HttpResult:
     duration_ms: int
 
 
+def _same_bytes(value: str) -> str:
+    """Header values were read as latin-1 and are written as UTF-8; keep the original bytes where possible."""
+    return value if value.isascii() else value.encode("latin-1", "replace").decode("utf-8", "replace")
+
+
 class Sender:
-    def __init__(self, allow: Allow, max_connections: int = 100) -> None:
-        self.allow = allow
-        # TLS certificates are checked against the host NAME, although we connect to a checked IP.
-        self.pool = httpcore.AsyncConnectionPool(
-            ssl_context=ssl.create_default_context(),
-            max_connections=max_connections,
-            max_keepalive_connections=20,
-            keepalive_expiry=30,
-            network_backend=GuardedBackend(allow),
-        )
+    def __init__(self, allow: Allow, max_connections: int = 100, pin: bool = False) -> None:
+        self.allow, self.max_connections = allow, max_connections
+        self.guard = Guard(allow, pin)
+        self._session: aiohttp.ClientSession | None = None
+
+    def session(self) -> aiohttp.ClientSession:
+        if self._session is None:  # created on first use: aiohttp needs a running event loop
+            self._session = aiohttp.ClientSession(
+                # TLS certificates are checked against the host NAME, although we connect to a checked IP.
+                connector=aiohttp.TCPConnector(
+                    resolver=self.guard,
+                    socket_factory=self.guard.open_socket,
+                    use_dns_cache=False,
+                    limit=self.max_connections,
+                    keepalive_timeout=4,  # less than the 5 s after which Node.js closes an idle connection
+                ),
+                cookie_jar=aiohttp.DummyCookieJar(),
+                timeout=aiohttp.ClientTimeout(total=None, sock_connect=None),
+                auto_decompress=False,
+                skip_auto_headers=("user-agent", "accept", "accept-encoding", "content-type"),
+            )
+        return self._session
 
     async def post(self, url: str, headers: dict[str, str], body: bytes, timeout_s: float) -> HttpResult:
-        """Raises BlockedDestination, TimeoutError or httpcore errors; any HTTP status is a normal result."""
+        return await self.request("POST", url, headers, body, timeout_s)
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | AsyncIterator[bytes] | None,
+        timeout_s: float,
+        keep: int = KEEP_BODY,
+    ) -> HttpResult:
+        """Raises BlockedDestination, TimeoutError or NoConnection; any HTTP status is a normal result."""
         check_url(url, self.allow)
         t0 = time.perf_counter()
-        raw = [(k.encode(), v.encode("latin-1", "replace")) for k, v in headers.items()]
-        async with (
-            asyncio.timeout(timeout_s) as deadline,
-            self.pool.stream("POST", url, headers=raw, content=body) as res,
-        ):
-            # The status decides success, so the deadline ends here: a slow or broken answer BODY must not
-            # turn a 200 into a retry. The body is only a debugging aid and gets its own short limit.
-            deadline.reschedule(None)
-            kept = bytearray()
-            with contextlib.suppress(TimeoutError, httpcore.NetworkError, httpcore.ProtocolError):
-                async with asyncio.timeout(2):
-                    async for chunk in res.aiter_stream():
-                        kept.extend(chunk)
-                        if len(kept) >= KEEP_BODY:
-                            break
-            retry_after = next((v.decode("latin-1") for k, v in res.headers if k.lower() == b"retry-after"), "")
-            result = HttpResult(
-                status=res.status,
-                body=bytes(kept[:KEEP_BODY]).decode("utf-8", "replace").replace("\x00", ""),
-                retry_after_s=float(retry_after) if retry_after.isdigit() else None,
-                duration_ms=int((time.perf_counter() - t0) * 1000),
-            )
-        return result
+        head = {k: _same_bytes(v) for k, v in headers.items()}
+        try:
+            async with (
+                asyncio.timeout(timeout_s) as deadline,
+                self.session().request(method, url, headers=head, data=body, allow_redirects=False) as res,
+            ):
+                # The status decides success, so the deadline ends here: a slow or broken answer BODY must not
+                # turn a 200 into a retry. The body is only a debugging aid and gets its own short limit.
+                deadline.reschedule(None)
+                kept = bytearray()
+                with contextlib.suppress(TimeoutError, aiohttp.ClientError):
+                    async with asyncio.timeout(2):
+                        async for chunk in res.content.iter_any():
+                            kept.extend(chunk)
+                            if len(kept) >= keep:
+                                break
+                retry_after = res.headers.get("retry-after", "")
+                return HttpResult(
+                    status=res.status,
+                    body=bytes(kept[:keep]).decode("utf-8", "replace").replace("\x00", ""),
+                    retry_after_s=float(retry_after) if retry_after.isdigit() else None,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                )
+        except (aiohttp.ClientError, OSError) as e:
+            if isinstance(e, TimeoutError):
+                raise
+            raise NoConnection(f"{type(e).__name__}: {e}") from e
 
     async def aclose(self) -> None:
-        await self.pool.aclose()
+        if self._session is not None:
+            await self._session.close()

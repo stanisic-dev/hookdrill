@@ -1,35 +1,41 @@
-"""Compares three independent counts: accepted by the API (k6 saw 202), delivered according to Postgres, and
-different webhooks that arrived at the receiver. Exit code 1 when they differ.
-
-These are totals: one lost and one wrongly counted webhook would cancel out. Comparing the sets of ids is a
-separate, stronger check and is not done here."""
+"""Compares the ids on all three sides: promised to the sender (202), stored in Postgres, done by the receiver.
+Exit code 1 when they differ. Totals would not be enough: one lost and one doubled webhook give the right total."""
 
 import json
 import pathlib
 import sys
 
 out = pathlib.Path(sys.argv[1])
+lines = [
+    line.strip()
+    for f in out.glob("*-ids.log")
+    if f.name.split("-")[0] not in ("postgres", "receiver")
+    for line in f.open()
+]
+promised = [line for line in lines if line and not line.startswith("?")]
+unknown = {line[1:] for line in lines if line.startswith("?")}
+rows = [line.split() for line in (out / "postgres-ids.log").open()]
+stored = {external: event for external, event, _ in rows}
+delivered = {event for _, event, status in rows if status == "delivered"}
+effects = json.loads((out / "receiver-ids.log").read_text())["effects"]
+done = {k.removeprefix("evt_") for k in effects}
 
-
-def read(name: str) -> dict:
-    return json.loads((out / name).read_text())
-
-
-accepted = sum(
-    int(read(f"{name}-k6.json")["metrics"]["accepted_202"]["count"])
-    for name in ("steady50", "steady100", "overload300", "backpressure")
-)
-db = read("final-stats.json")["deliveries"]
-receiver = read("final-receiver.json")
 result = {
-    "accepted_by_api": accepted,
-    "delivered_in_postgres": db.get("delivered", 0),
-    "not_delivered_in_postgres": sum(db.values()) - db.get("delivered", 0),
-    "different_webhooks_at_receiver": receiver["count"],
-    "repeated_at_receiver": receiver["repeated"],
+    "promised": len(promised),
+    "stored": len(stored),
+    "delivered": len(delivered),
+    "done_by_receiver": len(done),
+    "repeated_at_receiver": json.loads((out / "final-receiver.json").read_text())["repeated"],
+    # All of these must be 0.
+    "promised_twice": len(promised) - len(set(promised)),
+    "promised_but_not_stored": len(set(promised) - set(stored)),
+    "stored_but_refused": len(set(stored) - set(promised) - unknown),
+    "stored_twice": len(rows) - len(stored),
+    "stored_but_not_delivered": len(set(stored.values()) - delivered),
+    "delivered_but_not_done": len(delivered - done),
+    "done_but_not_delivered": len(done - delivered),
+    "done_twice": sum(n > 1 for n in effects.values()),
 }
-result["ok"] = (
-    accepted == result["delivered_in_postgres"] == receiver["count"] and result["not_delivered_in_postgres"] == 0
-)
+result["ok"] = bool(promised) and not any(list(result.values())[5:])
 print(json.dumps(result, indent=1))
 sys.exit(0 if result["ok"] else 1)

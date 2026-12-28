@@ -10,6 +10,12 @@ webhooks = Counter("surge_webhooks_total", "Webhook requests by outcome", ["sour
 ingest_seconds = Histogram(
     "surge_ingest_seconds", "Webhook handling time (verify + store + enqueue)", buckets=LAT_BUCKETS
 )
+store_batch = Histogram(
+    "surge_store_batch_size", "Webhooks stored with one statement", buckets=(1, 2, 5, 10, 20, 50, 100, 200)
+)
+settle_batch = Histogram(
+    "surge_settle_batch_size", "Results stored with one statement", buckets=(1, 2, 5, 10, 20, 50, 100, 200)
+)
 api_requests = Counter("surge_api_requests_total", "REST API requests", ["outcome"])
 attempts = Counter("surge_delivery_attempts_total", "Queue messages handled by a worker", ["outcome"])
 attempt_seconds = Histogram("surge_attempt_seconds", "Worker time per message", ["outcome"], buckets=LAT_BUCKETS)

@@ -54,12 +54,14 @@ export default function () {
   if (res.status === 202) {
     accepted.add(1);
     acceptedMs.add(res.timings.duration);
+    if (__ENV.LOG_IDS) console.log(id); // the list of promises, compared with Postgres and the receiver afterwards
   } else if (res.status === 200) {
     duplicate.add(1);
   } else if (refused) {
     shed.add(1);
   } else {
     errors.add(1, { status: String(res.status) });
+    if (__ENV.LOG_IDS) console.log(`?${id}`); // no usable answer: it may or may not have been stored
   }
 }
 

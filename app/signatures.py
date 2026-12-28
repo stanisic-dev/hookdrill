@@ -137,14 +137,15 @@ def _identify(kind: SourceKind, h: Mapping[str, str], body: bytes) -> Verified:
         data = data if isinstance(data, dict) else {}
         ext = h.get("webhook-id", "") if kind is SourceKind.standard else data.get("id", "")
         type_ = data.get("type", "unknown")
-    if not isinstance(ext, str) or not 1 <= len(ext) <= 200:
+    if not isinstance(ext, str) or not 1 <= len(ext) <= 200 or "\x00" in ext:
         where = {
             SourceKind.github: "header X-GitHub-Delivery",
             SourceKind.shopify: "header X-Shopify-Webhook-Id",
             SourceKind.standard: "header webhook-id",
         }.get(kind, 'a string "id" in the JSON body')
         raise PayloadError(f"no usable event id: expected {where} (1-200 characters)")
-    return Verified(ext, type_[:100] if isinstance(type_, str) and type_ else "unknown")
+    # Postgres cannot store the character NUL in text.
+    return Verified(ext, type_[:100].replace("\x00", "") if isinstance(type_, str) and type_ else "unknown")
 
 
 def verify(
