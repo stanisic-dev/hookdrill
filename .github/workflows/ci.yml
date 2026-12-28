@@ -60,5 +60,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: make image
       - run: make demo
+      - run: make simulate
       - if: failure()
         run: docker compose logs --tail 100
+
+  # Breaks the running system on purpose (worker, API, Redis, Postgres, destination) and compares the ids.
+  drills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make drill-all

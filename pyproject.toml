@@ -38,6 +38,7 @@ dev = [
 
 [project.scripts]
 surge-worker = "app.worker:main"
+surge-sim = "app.simulator:main"
 
 [build-system]
 requires = ["setuptools>=69"]

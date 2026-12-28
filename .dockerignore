@@ -9,3 +9,4 @@ tests
 .env
 *.egg-info
 docs
+drills

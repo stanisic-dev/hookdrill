@@ -13,3 +13,7 @@ One page per decision: the problem, what was chosen, what was rejected, what it 
 * [0009](0009-load-shedding.md) Refuse early instead of answering slowly
 * [0010](0010-python-asyncio.md) Python with asyncio and plain SQL
 * [0011](0011-triage-example.md) The AI step is an example behind the gateway
+* [0012](0012-group-commit.md) Store webhooks in groups, one commit for many
+* [0013](0013-pgbouncer.md) PgBouncer is supported, but not part of the default setup
+* [0014](0014-aiohttp.md) aiohttp for outgoing requests
+* [0015](0015-simulator-targets.md) The simulator may only test what you control

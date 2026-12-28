@@ -1,7 +1,7 @@
-.PHONY: help setup up demo down clean monitoring dev lint unit integration test audit image openapi ci
+.PHONY: help setup up demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci
 
 help:            ## this list
-	@grep -E '^[a-z]+: .*##|^[a-z]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
+	@grep -E '^[a-z-]+: .*##|^[a-z-]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
 
 setup:           ## create .env with random secrets
 	@./scripts/setup.sh
@@ -11,6 +11,15 @@ up: setup        ## build and start Surge
 
 demo: up         ## start, then send a signed webhook and follow it to the test receiver
 	docker compose exec -T api python -m app.demo
+
+simulate: up      ## attack the test receiver with everything that goes wrong in real life
+	docker compose exec -T receiver sh -c 'SURGE_SIM_SECRET=$$RECEIVER_SECRET surge-sim --url http://localhost:9000/hook --kind standard --probe http://localhost:9000/effects --control http://localhost:9000/fail'
+
+drill-all:       ## break everything on purpose and compare the ids; one drill: make drill-redis_down
+	python3 drills/run.py
+
+drill-%:
+	python3 drills/run.py $*
 
 monitoring: setup ## start with Prometheus, Grafana and Jaeger
 	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile monitoring up -d --build --wait

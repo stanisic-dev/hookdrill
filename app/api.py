@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -10,7 +11,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import auth, db, errors, ingest, queue, v1
+from . import auth, db, errors, ingest, queue, simulations, v1
 from .config import Settings, get_settings
 from .crypto import SecretBox
 from .egress import Allow
@@ -30,6 +31,7 @@ def init_state(app: FastAPI, s: Settings, pool: db.Pool, redis: Redis) -> None:
     app.state.settings, app.state.pool, app.state.redis, app.state.box = s, pool, redis, box
     app.state.backlog, app.state.sources = ingest.BacklogCache(), ingest.SourceCache(box)
     app.state.allow, app.state.store = Allow(s.egress_allow), ingest.Store(s, pool, redis)
+    app.state.simulations = set()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -49,6 +51,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (RedisError, OSError) as e:  # not needed for receiving; the workers create the group as well
             log.warning("redis.unavailable", error=str(e))
         yield
+        for t in app.state.simulations:
+            t.cancel()
+        await asyncio.gather(*app.state.simulations, return_exceptions=True)
         await app.state.store.close()
         await redis.aclose()
         await pool.close()
@@ -59,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(ingest.WebhookPath, handle=webhook)
     app.include_router(ingest.make_router(webhook))
     app.include_router(v1.router)
+    app.include_router(simulations.router)
 
     @app.get("/healthz", tags=["health"], summary="The process is alive")
     async def healthz() -> dict[str, str]:
