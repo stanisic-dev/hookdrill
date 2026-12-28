@@ -11,3 +11,8 @@ def backoff_seconds(attempt: int, base: float, cap: float, rng: random.Random | 
     r = rng or random
     ceiling = min(cap, base * (2 ** max(0, attempt - 1)))
     return r.uniform(0, ceiling)
+
+
+def next_delay(attempt: int, base: float, cap: float, retry_after_s: float | None) -> float:
+    """The receiver may ask for a longer pause (Retry-After), but never for longer than our cap."""
+    return min(cap, max(backoff_seconds(attempt, base, cap), retry_after_s or 0.0))

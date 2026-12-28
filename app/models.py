@@ -1,8 +1,7 @@
-"""Wire formats. Incoming ticket text is untrusted user content; nothing in it is ever executed or followed."""
+"""Data formats of the triage example. Ticket text is untrusted user content; nothing in it is ever followed."""
 
 from __future__ import annotations
 
-from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -15,10 +14,7 @@ class TicketData(BaseModel):
     channel: str | None = Field(default=None, max_length=50)
 
 
-class WebhookEvent(BaseModel):
-    id: str = Field(min_length=1, max_length=200, description="Sender's event id; used as the idempotency key")
-    type: str = Field(default="ticket.created", max_length=100)
-    created_at: datetime | None = None
+class TicketEvent(BaseModel):
     data: TicketData
 
 

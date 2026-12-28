@@ -6,3 +6,6 @@
 .ruff_cache
 loadtest/results
 tests
+.env
+*.egg-info
+docs

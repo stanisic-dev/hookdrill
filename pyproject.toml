@@ -1,7 +1,7 @@
 [project]
-name = "triage-pipeline"
-version = "0.1.0"
-description = "Event-driven AI triage service: signed webhooks -> Redis Streams -> workers with retry/backoff/DLQ -> LLM -> Postgres, with Prometheus metrics and OpenTelemetry traces."
+name = "surge"
+version = "0.2.0"
+description = "Self-hosted webhook gateway: verify, store, forward with retries, inspect and replay."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -16,6 +16,8 @@ dependencies = [
   "prometheus-client>=0.20",
   "structlog>=24.1",
   "httpx>=0.27",
+  "httpcore>=1.0.5",
+  "cryptography>=42",
   "opentelemetry-api>=1.25",
   "opentelemetry-sdk>=1.25",
   "opentelemetry-exporter-otlp-proto-http>=1.25",
@@ -28,20 +30,24 @@ dev = [
   "testcontainers[postgres,redis]>=4.7",
   "ruff>=0.5",
   "mypy>=1.10",
+  "pip-audit>=2.7",
+  # official libraries, used only to prove that our signature code agrees with them
+  "stripe>=11",
+  "standardwebhooks>=1.0",
 ]
 
 [project.scripts]
-triage-worker = "app.worker:main"
+surge-worker = "app.worker:main"
 
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app"]
+packages = ["app", "app.migrations"]
 
 [tool.setuptools.package-data]
-app = ["schema.sql"]
+"app.migrations" = ["*.sql"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

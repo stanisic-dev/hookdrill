@@ -1,19 +1,21 @@
 """Structured JSON logs (structlog) and OpenTelemetry tracing.
 
 Tracing is on when OTEL_EXPORTER_OTLP_ENDPOINT is set (docker-compose points it at Jaeger).
-The trace context crosses the queue inside the stream message (W3C traceparent), so one trace
-shows webhook -> enqueue -> worker -> LLM call even though they run in different processes."""
+The trace id is stored with the event, so one trace shows webhook -> every delivery try, even though they
+run in different processes and possibly hours apart."""
 
 from __future__ import annotations
 
 import logging
 import os
+import secrets
 import sys
 from collections.abc import MutableMapping
 from typing import Any
 
 import structlog
 from opentelemetry import propagate, trace
+from opentelemetry.context import Context
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -52,20 +54,17 @@ def setup_tracing(service_name: str) -> None:
     trace.set_tracer_provider(provider)
 
 
-def inject_traceparent() -> str:
-    carrier: dict[str, str] = {}
-    propagate.inject(carrier)
-    return carrier.get("traceparent", "")
-
-
-def extract_context(traceparent: str) -> object:
-    return propagate.extract({"traceparent": traceparent} if traceparent else {})
+def context_for(trace_id: str | None) -> Context:
+    """Continue the trace that started when the webhook arrived (its id is stored with the event)."""
+    if not trace_id:
+        return Context()
+    return propagate.extract({"traceparent": f"00-{trace_id}-{secrets.token_hex(8)}-01"})
 
 
 def current_trace_id() -> str | None:
     ctx = trace.get_current_span().get_span_context()
-    return format(ctx.trace_id, "032x") if ctx.is_valid else None
+    return format(ctx.trace_id, "032x") if ctx.is_valid and ctx.trace_flags.sampled else None
 
 
-tracer = trace.get_tracer("triage")
+tracer = trace.get_tracer("surge")
 log = structlog.get_logger()

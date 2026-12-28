@@ -9,19 +9,12 @@ from typing import Any
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 
-# Atomically move due retries back to the work stream (no window where an event is in neither).
+# Atomically move due retries back to the work stream (no window where a delivery is in neither).
 MOVE_DUE_LUA = """
--- A member is "<event_id>" or "<event_id> <traceparent>", so a retried event stays in its trace.
 local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, tonumber(ARGV[2]))
 for _, member in ipairs(due) do
   redis.call('ZREM', KEYS[1], member)
-  local sp = string.find(member, ' ', 1, true)
-  if sp then
-    redis.call('XADD', KEYS[2], '*', 'event_id', string.sub(member, 1, sp - 1),
-               'traceparent', string.sub(member, sp + 1), 'retry', '1')
-  else
-    redis.call('XADD', KEYS[2], '*', 'event_id', member, 'retry', '1')
-  end
+  redis.call('XADD', KEYS[2], '*', 'delivery_id', member)
 end
 return #due
 """
@@ -35,12 +28,12 @@ async def ensure_group(r: Redis, stream: str, group: str) -> None:
             raise
 
 
-async def enqueue(r: Redis, stream: str, event_id: str, traceparent: str = "") -> str:
-    fields: dict[str, str] = {"event_id": event_id}
-    if traceparent:
-        fields["traceparent"] = traceparent
-    msg_id = await r.xadd(stream, fields)  # type: ignore[arg-type]
-    return msg_id.decode() if isinstance(msg_id, bytes) else str(msg_id)
+async def enqueue(r: Redis, stream: str, delivery_ids: list[str]) -> None:
+    """A message carries only the id. Everything else is read from Postgres when the work starts."""
+    async with r.pipeline(transaction=False) as p:
+        for d in delivery_ids:
+            p.xadd(stream, {"delivery_id": d})
+        await p.execute()
 
 
 async def backlog(r: Redis, stream: str, group: str, retry_zset: str) -> dict[str, int]:
@@ -59,9 +52,9 @@ async def backlog(r: Redis, stream: str, group: str, retry_zset: str) -> dict[st
     return {"lag": lag, "pending": pending, "retry": retry, "total": lag + pending + retry}
 
 
-async def schedule_retry(r: Redis, retry_zset: str, event_id: str, delay_s: float, traceparent: str = "") -> None:
-    member = f"{event_id} {traceparent}" if traceparent else event_id
-    await r.zadd(retry_zset, {member: time.time() + delay_s})
+async def schedule_retry(r: Redis, retry_zset: str, delivery_id: str, delay_s: float) -> None:
+    """One entry per delivery: scheduling it again only moves the time. Postgres (next_attempt_at) has the last word."""
+    await r.zadd(retry_zset, {delivery_id: time.time() + delay_s})
 
 
 async def move_due(r: Redis, retry_zset: str, stream: str, limit: int = 200) -> int:
@@ -69,8 +62,9 @@ async def move_due(r: Redis, retry_zset: str, stream: str, limit: int = 200) -> 
     return int(n)
 
 
-async def dead_letter(r: Redis, dlq: str, event_id: str, error: str, attempts: int) -> None:
-    await r.xadd(dlq, {"event_id": event_id, "error": error[:500], "attempts": str(attempts)})
+async def dead_letter(r: Redis, dlq: str, delivery_id: str, error: str, attempts: int) -> None:
+    fields: Any = {"delivery_id": delivery_id, "error": error[:500], "attempts": str(attempts)}
+    await r.xadd(dlq, fields, maxlen=10_000, approximate=True)
 
 
 def decode(fields: dict[Any, Any]) -> dict[str, str]:

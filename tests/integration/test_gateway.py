@@ -1,0 +1,206 @@
+"""End to end over real sockets: a signed webhook comes in, a real HTTP receiver gets it."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import time
+
+import httpx
+import pytest
+from redis.asyncio import Redis
+
+from app.consumers import TriageConsumer
+from app.llm import MockProvider
+from app.models import Triage
+from app.receiver import create_receiver
+
+from .conftest import GENERIC_SECRET, Env, Script
+
+pytestmark = pytest.mark.integration
+
+
+async def test_webhook_reaches_the_receiver_after_retries_and_replay_is_recognised(env: Env, running, receiver):
+    created = await env.setup(url="http://localhost:1/hook")
+    secret, dest = created["destination"]["secret"], created["destination"]["id"]
+    base = await receiver(secret)
+    await env.call("PATCH", f"/destinations/{dest}", 200, json={"url": f"{base}/hook"})
+    async with httpx.AsyncClient(base_url=base) as rc:
+        await rc.post("/fail", params={"times": 2})
+        did = await env.stored("order-1")
+        running(env.worker(env.http_consumer()))
+        d = await env.until(did, "delivered")
+        assert [h["status_code"] for h in d["history"]] == [500, 500, 200]
+        got = (await rc.get("/received")).json()
+        assert got["count"] == 1
+        item = got["items"][0]
+        assert json.loads(item["body"])["id"] == "order-1" and item["attempt"] == "3"
+        assert item["webhook_id"] == "evt_" + d["event_id"].replace("-", "")
+
+        # A replay sends the same webhook-id again; the receiver sees that it already has it.
+        await env.call("POST", f"/deliveries/{did}/replay", 202)
+        d = await env.until(did, "delivered")
+        assert d["round"] == 2 and [h["round"] for h in d["history"]] == [1, 1, 1, 2]
+        got = (await rc.get("/received")).json()
+        assert (got["count"], got["repeated"]) == (1, 1)
+
+
+async def test_body_and_provider_headers_arrive_unchanged(env: Env, running):
+    """The user's existing GitHub/Stripe/Shopify verification must keep working behind the gateway."""
+    d = await env.call("POST", "/destinations", 201, json={"name": "app", "url": "https://example.com/"})
+    bodies = {
+        "github": b"payload=%7B%22a%22%3A1%7D&x=\xff\xfe",  # form-encoded and not even valid UTF-8
+        "shopify": b'{ "id":1,  "note":"spaces  and \xc4\x8d stay" }',
+        "stripe": b'{"id":"evt_9","type":"charge.failed"}',
+    }
+    ts = int(time.time())
+
+    def mac(msg: bytes) -> bytes:
+        return hmac.new(b"provider-secret", msg, hashlib.sha256).digest()
+
+    headers = {
+        "github": {
+            "x-hub-signature-256": "sha256=" + mac(bodies["github"]).hex(),
+            "x-github-delivery": "guid-1",
+            "x-github-event": "push",
+            "content-type": "application/x-www-form-urlencoded",
+        },
+        "shopify": {
+            "x-shopify-hmac-sha256": base64.b64encode(mac(bodies["shopify"])).decode(),
+            "x-shopify-webhook-id": "sh-1",
+            "x-shopify-topic": "orders/paid",
+            "cookie": "never=stored",
+        },
+        "stripe": {"stripe-signature": f"t={ts},v1={mac(f'{ts}.'.encode() + bodies['stripe']).hex()}"},
+    }
+    consumer = Script()
+    running(env.worker(consumer))
+    for kind, body in bodies.items():
+        src = {"name": kind, "kind": kind, "secret": "provider-secret", "destination_ids": [d["id"]]}
+        await env.call("POST", "/sources", 201, json=src)
+        r = await env.http.post(f"/webhooks/{kind}", content=body, headers=headers[kind])
+        assert r.status_code == 202, r.text
+        ev = await env.call("GET", f"/events/{r.json()['id']}", 200)
+        await env.until(ev["deliveries"][0]["id"], "delivered")
+        assert ev["body_encoding"] == ("base64" if kind == "github" else "utf-8")
+        job = consumer.jobs[-1]
+        assert bytes(job["body"]) == body
+        for name, value in headers[kind].items():
+            assert job["headers"].get(name) == (None if name == "cookie" else value)
+
+
+async def test_duplicates_and_rejections_store_nothing(env: Env):
+    await env.setup()
+    first = await env.send("e1")
+    again = await env.send("e1")
+    assert (first.status_code, again.status_code) == (202, 200)
+    assert again.json() == {"id": first.json()["id"], "duplicate": True}
+    assert (await env.send("e2", secret="wrong-secret")).json()["code"] == "bad_signature"  # noqa: S106
+    assert (await env.send("e2", source="nope")).status_code == 404
+    assert (await env.send("")).json()["code"] == "no_event_id"
+    huge = await env.http.post("/webhooks/shop", content=b"x" * (1024 * 1024 + 1))
+    assert huge.status_code == 413
+    assert len((await env.call("GET", "/events", 200))["items"]) == 1
+
+
+async def test_same_event_id_from_two_sources_is_two_events(env: Env):
+    await env.setup(source="shop")
+    await env.setup(source="crm")
+    a, b = await env.send("42", "shop"), await env.send("42", "crm")
+    assert a.status_code == b.status_code == 202 and a.json()["id"] != b.json()["id"]
+
+
+async def test_fan_out_one_broken_destination_does_not_stop_the_other(env: Env, running, receiver):
+    c = await env.setup(url="http://localhost:1/hook", max_attempts=2)
+    good = await env.call("POST", "/destinations", 201, json={"name": "good", "url": "http://localhost:1/"})
+    base = await receiver(good["secret"])
+    await env.call("PATCH", f"/destinations/{good['id']}", 200, json={"url": f"{base}/hook"})
+    ids = [c["destination"]["id"], good["id"]]
+    await env.call("PATCH", f"/sources/{c['source']['id']}", 200, json={"destination_ids": ids})
+    r = await env.send("e1")
+    assert r.json()["deliveries"] == 2
+    running(env.worker(env.http_consumer()))
+    by_name = {d["destination"]: d for d in (await env.call("GET", f"/events/{r.json()['id']}", 200))["deliveries"]}
+    await env.until(by_name["good"]["id"], "delivered")
+    dead = await env.until(by_name["shop-app"]["id"], "dead")
+    assert "ConnectError" in dead["last_error"]
+
+
+async def test_destination_that_moved_to_a_private_address_is_blocked_at_send_time(env: Env, running):
+    await env.setup(url="http://localhost:1/hook")
+    did = await env.stored("e1")
+    env.s.egress_allow = ""  # the operator removed the exception after the destination was created
+    running(env.worker(env.http_consumer()))
+    d = await env.until(did, "dead")
+    assert d["attempts"] == 1 and d["last_error"].startswith("blocked:")
+
+
+async def test_accepts_webhooks_while_redis_is_down(env: Env, running):
+    await env.setup()
+    good = env.redis
+    env.app.state.redis = Redis.from_url("redis://127.0.0.1:1/0")
+    r = await env.send("e1")
+    assert r.status_code == 202
+    ready = await env.http.get("/readyz")
+    assert ready.status_code == 200 and ready.json()["redis"].startswith("down")
+    env.app.state.redis = good
+    ev = await env.call("GET", f"/events/{r.json()['id']}", 200)
+    did = ev["deliveries"][0]["id"]
+    assert ev["deliveries"][0]["status"] == "pending"
+    async with env.pool.connection() as c:
+        await c.execute("UPDATE deliveries SET updated_at=now() - interval '11 seconds'")
+    running(env.worker(Script()))  # its reconciler finds the pending delivery
+    await env.until(did, "delivered")
+
+
+async def test_backpressure_refuses_before_storing(env: Env):
+    env.s.max_backlog = 2
+    await env.setup()
+    codes = []
+    for i in range(3):
+        env.app.state.backlog.at = 0  # skip the 200 ms cache
+        codes.append((await env.send(f"e{i}")).status_code)
+    assert codes == [202, 202, 503]
+    assert len((await env.call("GET", "/events", 200))["items"]) == 2
+
+
+async def test_secret_rotation(env: Env):
+    c = await env.setup()
+    path = f"/sources/{c['source']['id']}"
+
+    async def send(ext_id: str, secret: str) -> int:
+        env.app.state.sources.items.clear()  # skip the 3 s cache
+        return (await env.send(ext_id, secret=secret)).status_code
+
+    changed = await env.call("PATCH", path, 200, json={"secret": "brand-new-secret"})
+    assert changed["rotating_secret"] is True
+    assert await send("old", GENERIC_SECRET) == 202
+    assert await send("new", "brand-new-secret") == 202
+    await env.call("PATCH", path, 200, json={"drop_old_secret": True})
+    assert await send("old2", GENERIC_SECRET) == 401
+    assert await send("new2", "brand-new-secret") == 202
+
+
+async def test_triage_example(env: Env, running):
+    d = await env.call("POST", "/destinations", 201, json={"name": "ai", "kind": "triage"})
+    src = {"name": "desk", "kind": "generic", "secret": GENERIC_SECRET, "destination_ids": [d["id"]]}
+    await env.call("POST", "/sources", 201, json=src)
+    running(env.worker(TriageConsumer(MockProvider(latency_ms=0))))
+
+    async def outcome(ext_id: str, **data: str) -> dict:
+        r = await env.send(ext_id, "desk", **data)
+        did = (await env.call("GET", f"/events/{r.json()['id']}", 200))["deliveries"][0]["id"]
+        return await env.until(did, "delivered", "dead")
+
+    ok = await outcome("t1", subject="Where is my order", body="My package never arrived")
+    assert Triage.model_validate(ok["result"]["triage"]).category.value == "shipping"
+    assert "not a support ticket" in (await outcome("t2", unrelated="x"))["last_error"]
+    assert "PermanentError" in (await outcome("t3", body="[permanent-fail]"))["last_error"]
+
+
+async def test_receiver_rejects_unsigned_requests():
+    app = create_receiver("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://r") as c:
+        assert (await c.post("/hook", content=b"{}")).status_code == 401

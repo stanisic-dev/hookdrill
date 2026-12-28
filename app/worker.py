@@ -1,10 +1,14 @@
-"""Worker: consumes the stream with a consumer group and N concurrent tasks.
+"""Worker: takes delivery ids from the stream and brings each delivery one step further.
 
-Delivery is at-least-once; effects are exactly-once because every step is a conditional UPDATE in
-Postgres (db.claim/finish). Background loops in each worker:
-  - move_due:  retry ZSET -> stream when backoff elapsed (atomic Lua)
-  - reclaim:   XAUTOCLAIM messages idle > visibility timeout (their worker died)
-  - reconcile: events stored but never enqueued (Redis blip during the webhook) -> enqueue
+The queue is at-least-once: a message can arrive twice, or arrive while another worker still has the delivery.
+deliveries.claim() lets one worker at a time through. What it can NOT do is make the outgoing HTTP call
+exactly-once: if a worker dies after the receiver answered but before the result is stored, the call is
+repeated. That is why every request carries a stable webhook-id the receiver can deduplicate on.
+
+Background loops in every worker:
+  - move_due:  retry ZSET -> stream when the backoff is over (atomic Lua)
+  - reclaim:   take over messages of workers that died (XAUTOCLAIM)
+  - reconcile: compare with Postgres and enqueue work whose message is missing; delete old events
   - gauges:    queue depth for Prometheus
 """
 
@@ -13,203 +17,179 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import secrets
 import signal
 import socket
 import time
+from collections.abc import Mapping
 from typing import Any
 
-from opentelemetry import context as otel_context
 from prometheus_client import start_http_server
 from redis.asyncio import Redis
 
-from . import db, metrics, queue
+from . import db, deliveries, metrics, queue
 from .config import Settings, get_settings
-from .llm import PermanentError, Provider, make_provider
-from .retry import backoff_seconds
-from .telemetry import extract_context, log, setup_logging, setup_tracing, tracer
-
-
-def traceparent_for(trace_id: str | None) -> str:
-    """Continue the event's original trace when the original message is gone."""
-    if trace_id and len(trace_id) == 32:
-        return f"00-{trace_id}-{secrets.token_hex(8)}-01"
-    return ""
+from .consumers import Consumer, HttpConsumer, Outcome, TriageConsumer
+from .crypto import SecretBox
+from .egress import Allow, Sender
+from .llm import make_provider
+from .retry import next_delay
+from .telemetry import context_for, log, setup_logging, setup_tracing, tracer
 
 
 class Worker:
-    def __init__(self, s: Settings, pool: db.Pool, redis: Redis, provider: Provider, name: str | None = None) -> None:
-        self.s, self.pool, self.r, self.provider = s, pool, redis, provider
+    def __init__(
+        self, s: Settings, pool: db.Pool, redis: Redis, consumers: Mapping[str, Consumer], name: str | None = None
+    ) -> None:
+        self.s, self.pool, self.r, self.consumers = s, pool, redis, consumers
         self.name = name or f"{socket.gethostname()}-{os.getpid()}"
-        self.sem = asyncio.Semaphore(s.worker_concurrency)
         self.tasks: set[asyncio.Task[None]] = set()
         self.stop = asyncio.Event()
 
     # ---------------------------------------------------------------- one message
     async def handle(self, msg_id: str, fields: dict[str, str]) -> None:
-        s = self.s
-        event_id = fields.get("event_id", "")
-        traceparent = fields.get("traceparent", "")
-        ctx = extract_context(traceparent)
-        token = otel_context.attach(ctx)  # type: ignore[arg-type]
         t0 = time.perf_counter()
-        outcome = "error"
+        delivery_id, outcome, ack = fields.get("delivery_id", ""), "error", False
         try:
-            with tracer.start_as_current_span("event.process", attributes={"event.id": event_id}):
-                row = await db.claim(self.pool, event_id, s.visibility_timeout_s) if event_id else None
-                if row is None:
-                    status = await db.status_of(self.pool, event_id) if event_id else None
-                    if status == "retrying":
-                        # A duplicate arrived before the retry is due. Put it back on the schedule
-                        # (the deadline comes from Postgres) and drop this message.
-                        due = await db.retry_in(self.pool, event_id)
-                        if due is not None:
-                            await queue.schedule_retry(self.r, s.retry_zset, event_id, due, traceparent)
-                            await self.r.xack(s.stream, s.group, msg_id)
-                        outcome = "early"
-                        return
-                    if status in ("processing", "received", "queued"):
-                        # Another worker owns it right now. Do NOT ack: if that worker dies, this
-                        # pending message is what brings the event back (via XAUTOCLAIM).
-                        outcome = "busy"
-                        return
-                    metrics.duplicates.inc()  # finished already, or unknown id
-                    outcome = "duplicate"
-                    await self.r.xack(s.stream, s.group, msg_id)
-                    return
-                attempts, lease = int(row["attempts"]), str(row["lease"])
+            job = await deliveries.claim(self.pool, delivery_id, self.s.lease_s, self.name)
+            if job:
                 metrics.inflight.inc()
                 try:
-                    outcome = await self._process(event_id, lease, attempts, row["payload"]["data"], traceparent)
+                    with tracer.start_as_current_span(
+                        "delivery.attempt",
+                        context=context_for(job["trace_id"]),
+                        attributes={"delivery.id": delivery_id, "delivery.attempt": job["attempts"]},
+                    ):
+                        outcome = await self._deliver(job)
                 finally:
                     metrics.inflight.dec()
-                # Ack only after the outcome is durable in Postgres (and the retry is in the ZSET).
-                await self.r.xack(s.stream, s.group, msg_id)
-        except Exception as e:  # noqa: BLE001 — leave the message pending; XAUTOCLAIM will retry it
-            log.error("event.crash", event_id=event_id, error=f"{type(e).__name__}: {e}")
+                ack = True
+            else:
+                outcome, ack = await self._not_claimed(delivery_id)
+            # Ack only after the result is in Postgres. If we die before this line, the message stays
+            # pending in Redis and another worker takes it over.
+            if ack:
+                await self.r.xack(self.s.stream, self.s.group, msg_id)
+        except Exception as e:  # noqa: BLE001 - not acked, so the message comes back later
+            log.error("delivery.crash", delivery_id=delivery_id, error=f"{type(e).__name__}: {e}")
         finally:
-            otel_context.detach(token)
-            metrics.processed.labels(outcome).inc()
-            metrics.process_seconds.labels(outcome).observe(time.perf_counter() - t0)
+            metrics.attempts.labels(outcome).inc()
+            metrics.attempt_seconds.labels(outcome).observe(time.perf_counter() - t0)
 
-    async def _process(self, event_id: str, lease: str, attempts: int, data: dict[str, Any], traceparent: str) -> str:
-        s = self.s
-        if attempts > s.max_attempts:
-            # Earlier attempts crashed before they could record a result (e.g. the worker was killed).
-            err = "attempts exhausted without a recorded result"
-            return await self._dead(event_id, lease, err, attempts, "exhausted")
-        try:
-            with tracer.start_as_current_span("llm.triage", attributes={"llm.model": self.provider.model}):
-                res = await asyncio.wait_for(
-                    self.provider.triage(data.get("subject", ""), data["body"]), timeout=s.llm_timeout_s
-                )
-        except PermanentError as e:
-            return await self._dead(event_id, lease, f"PermanentError: {e}", attempts, "permanent")
-        except Exception as e:  # noqa: BLE001 — 429/5xx/timeouts, and anything unexpected, count as an attempt
-            err = f"{type(e).__name__}: {e}"
-            if attempts >= s.max_attempts:
-                return await self._dead(event_id, lease, err, attempts, "exhausted")
-            delay = backoff_seconds(attempts, s.backoff_base_s, s.backoff_cap_s)
-            if not await db.mark_retrying(self.pool, event_id, lease, err, delay):
-                return "fenced"  # lost the claim meanwhile; the new owner decides
-            await queue.schedule_retry(self.r, s.retry_zset, event_id, delay, traceparent)
+    async def _not_claimed(self, delivery_id: str) -> tuple[str, bool]:
+        """Returns (metric label, ack the message?)."""
+        status, due_in = await deliveries.why_not(self.pool, delivery_id)
+        if status == "retrying":
+            # A duplicate message, too early. Make sure the retry is on the schedule and drop this one.
+            await queue.schedule_retry(self.r, self.s.retry_zset, delivery_id, due_in)
+            return "early", True
+        if status in ("delivering", "pending", "queued"):
+            # Another worker has it. Do not ack: if that worker dies, this message brings the delivery back.
+            return "busy", False
+        return "duplicate", True  # already finished, or deleted
+
+    async def _deliver(self, job: dict[str, Any]) -> str:
+        s, did, lease, n = self.s, str(job["id"]), str(job["lease"]), int(job["attempts"])
+        t0 = time.perf_counter()
+        history = "failed"
+        if job["archived_at"]:
+            out, history = Outcome(False, "the destination was deleted", retry=False), "skipped"
+        elif n > job["max_attempts"]:
+            # Earlier tries never recorded a result (e.g. this delivery kills its worker). Stop here.
+            out, history = Outcome(False, "attempts used up without a recorded result", retry=False), "skipped"
+        else:
+            try:
+                out = await self.consumers[job["kind"]].handle(job)
+            except Exception as e:  # noqa: BLE001 - an unexpected error is a failed try, never an endless loop
+                out = Outcome(False, f"{type(e).__name__}: {e}")
+        took: dict[str, Any] = {
+            "error": out.error,
+            "status_code": out.status_code,
+            "response_body": out.response_body,
+            "duration_ms": int((time.perf_counter() - t0) * 1000),
+        }
+        ctx = {"delivery_id": did, "destination": job["destination"], "attempt": n}
+
+        if out.ok:
+            age = await deliveries.settle(self.pool, did, lease, "delivered", "success", result=out.result, **took)
+            if age is None:
+                return "late"
+            if job["round"] == 1:
+                metrics.e2e_seconds.observe(age)
+            log.info("delivery.delivered", **ctx, status=out.status_code)
+            return "delivered"
+
+        if out.retry and n < job["max_attempts"]:
+            delay = next_delay(n, s.backoff_base_s, s.backoff_cap_s, out.retry_after_s)
+            # The deadline is stored in Postgres first. If Redis fails now, the reconciler finds it there.
+            if await deliveries.settle(self.pool, did, lease, "retrying", history, retry_in_s=delay, **took) is None:
+                return "late"
+            await queue.schedule_retry(self.r, s.retry_zset, did, delay)
             metrics.retries.inc()
-            log.info("event.retry", event_id=event_id, attempt=attempts, delay_s=round(delay, 3), error=err)
+            log.info("delivery.retry", **ctx, delay_s=round(delay, 2), error=out.error)
             return "retry"
-        e2e = await db.finish(self.pool, event_id, lease, res.model_dump(mode="json"))
-        if e2e is None:
-            return "fenced"
-        metrics.e2e_seconds.observe(e2e)
-        m = res.model
-        metrics.llm_tokens.labels("in", m).inc(res.input_tokens)
-        metrics.llm_tokens.labels("out", m).inc(res.output_tokens)
-        metrics.llm_cost.labels(m).inc(res.cost_usd)
-        metrics.llm_seconds.labels(m).observe(res.latency_ms / 1000)
-        log.info(
-            "event.done",
-            event_id=event_id,
-            attempt=attempts,
-            category=res.triage.category.value,
-            priority=res.triage.priority.value,
-        )
-        return "done"
 
-    async def _dead(self, event_id: str, lease: str, err: str, attempts: int, reason: str) -> str:
-        if not await db.mark_dead(self.pool, event_id, lease, err):
-            return "fenced"
-        # Postgres (status='dead') is the record; the DLQ stream is the notification for operators.
-        await queue.dead_letter(self.r, self.s.dlq_stream, event_id, err, attempts)
-        metrics.dlq.labels(reason).inc()
-        log.warning("event.dead", event_id=event_id, attempt=attempts, reason=reason, error=err)
+        if await deliveries.settle(self.pool, did, lease, "dead", history, **took) is None:
+            return "late"
+        # status='dead' in Postgres IS the dead-letter queue; the stream is a notification for operators.
+        await queue.dead_letter(self.r, s.dlq_stream, did, out.error or "", n)
+        metrics.dlq.labels("exhausted" if out.retry else "permanent").inc()
+        log.warning("delivery.dead", **ctx, error=out.error)
         return "dead"
 
-    def _spawn(self, msg_id: str, fields: dict[str, str]) -> None:
-        async def run() -> None:
-            try:
-                await self.handle(msg_id, fields)
-            finally:
-                self.sem.release()
-
-        t = asyncio.create_task(run())
+    # ---------------------------------------------------------------- loops
+    def _spawn(self, msg_id: Any, fields: dict[Any, Any]) -> None:
+        mid = msg_id.decode() if isinstance(msg_id, bytes) else msg_id
+        t = asyncio.create_task(self.handle(mid, queue.decode(fields)))
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
 
-    # ---------------------------------------------------------------- loops
     async def consume_once(self, block_ms: int = 1000) -> int:
-        s = self.s
-        free = s.worker_concurrency - len(self.tasks)
-        if free <= 0:
-            await asyncio.sleep(0.01)
+        free = self.s.worker_concurrency - len(self.tasks)
+        if free <= 0:  # never take more than we can work on; the rest stays available to other workers
+            await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
             return 0
-        resp: Any = await self.r.xreadgroup(
-            s.group, self.name, {s.stream: ">"}, count=min(free, s.worker_batch), block=block_ms
-        )
+        count = min(free, self.s.worker_batch)
+        resp: Any = await self.r.xreadgroup(self.s.group, self.name, {self.s.stream: ">"}, count=count, block=block_ms)
         n = 0
         for _stream, msgs in resp or []:
             for mid, fields in msgs:
-                await self.sem.acquire()
-                self._spawn(mid.decode() if isinstance(mid, bytes) else mid, queue.decode(fields))
+                self._spawn(mid, fields)
                 n += 1
         return n
 
     async def reclaim_once(self) -> int:
-        s = self.s
-        res = await self.r.xautoclaim(
-            s.stream, s.group, self.name, min_idle_time=int(s.visibility_timeout_s * 1000), start_id="0-0", count=50
+        free = self.s.worker_concurrency - len(self.tasks)
+        if free <= 0:
+            return 0
+        res: Any = await self.r.xautoclaim(
+            self.s.stream, self.s.group, self.name, min_idle_time=int(self.s.lease_s * 1000), count=free
         )
-        msgs = res[1] if res else []
+        msgs = [(mid, f) for mid, f in res[1] if f]  # an empty entry was already trimmed from the stream
         for mid, fields in msgs:
-            if not fields:  # entry was trimmed; nothing to do
-                continue
             metrics.reclaimed.inc()
-            await self.sem.acquire()
-            self._spawn(mid.decode() if isinstance(mid, bytes) else mid, queue.decode(fields))
+            self._spawn(mid, fields)
         return len(msgs)
 
     async def reconcile_once(self) -> int:
-        """Only one worker at a time (short Redis lock). Two cases:
-        - stored but never enqueued (Redis failed during the webhook) -> enqueue
-        - unfinished and untouched for a long time (message or retry entry lost) -> enqueue again;
-          claim() makes a duplicate harmless."""
-        if not await self.r.set("triage:reconcile-lock", self.name, nx=True, ex=25):
+        """One worker at a time (short Redis lock); running twice would be wasteful, not wrong."""
+        if not await self.r.set(f"{self.s.stream}:reconcile-lock", self.name, nx=True, ex=10):
             return 0
-        ids = await db.stuck_received(self.pool, older_than_s=10)
-        for eid in ids:
-            await queue.enqueue(self.r, self.s.stream, eid)
-            await db.mark_queued(self.pool, eid)
-            metrics.reconciled.inc()
-        stale_s = 3 * max(self.s.backoff_cap_s, self.s.visibility_timeout_s, self.s.llm_timeout_s)
-        stale = await db.stale_open(self.pool, older_than_s=stale_s)
-        for row in stale:
-            await queue.enqueue(self.r, self.s.stream, str(row["id"]), traceparent_for(row.get("trace_id")))
-            metrics.reconciled.inc()
-        return len(ids) + len(stale)
+        rows = await deliveries.lost_work(self.pool, self.s.requeue_after_s)
+        if rows:
+            await queue.enqueue(self.r, self.s.stream, [str(r["id"]) for r in rows])
+            await deliveries.mark_queued(self.pool, [str(r["id"]) for r in rows if r["status"] == "pending"])
+            metrics.reconciled.inc(len(rows))
+            log.warning("reconcile.enqueued", count=len(rows))
+        return len(rows)
+
+    async def purge_once(self) -> None:
+        if self.s.retention_days > 0:
+            metrics.purged.inc(await deliveries.purge(self.pool, self.s.retention_days))
 
     async def gauges_once(self) -> None:
         b = await queue.backlog(self.r, self.s.stream, self.s.group, self.s.retry_zset)
         for part in ("lag", "pending", "retry"):
             metrics.queue_depth.labels(part).set(b[part])
-        metrics.queue_depth.labels("dlq").set(await self.r.xlen(self.s.dlq_stream))
 
     async def _every(self, seconds: float, fn: Any) -> None:
         while not self.stop.is_set():
@@ -231,21 +211,26 @@ class Worker:
 
         loops = [
             asyncio.create_task(self._every(0.25, move_due)),
-            asyncio.create_task(self._every(max(1.0, self.s.visibility_timeout_s / 3), self.reclaim_once)),
+            asyncio.create_task(self._every(max(0.2, self.s.lease_s / 3), self.reclaim_once)),
             asyncio.create_task(self._every(15, self.reconcile_once)),
             asyncio.create_task(self._every(2, self.gauges_once)),
             asyncio.create_task(self._every(60, trim)),
+            asyncio.create_task(self._every(600, self.purge_once)),
         ]
-        log.info("worker.start", name=self.name, concurrency=self.s.worker_concurrency, provider=self.provider.name)
+        log.info("worker.start", name=self.name, concurrency=self.s.worker_concurrency)
         while not self.stop.is_set():
             try:
                 await self.consume_once()
             except Exception as e:  # noqa: BLE001
                 log.error("consume.error", error=str(e))
+                # Redis lost its data (e.g. restarted without a volume): the group must be created again.
+                with contextlib.suppress(Exception):
+                    await queue.ensure_group(self.r, self.s.stream, self.s.group)
                 await asyncio.sleep(1)
-        # Graceful shutdown: stop reading, let in-flight events finish (unfinished ones are reclaimed later).
+        # Graceful shutdown: take no new work, let running deliveries finish. Whatever does not make it
+        # in time is taken over by another worker after its lease.
         if self.tasks:
-            await asyncio.wait(self.tasks, timeout=self.s.llm_timeout_s)
+            await asyncio.wait(self.tasks, timeout=self.s.lease_s)
         for t in loops:
             t.cancel()
         log.info("worker.stop", name=self.name)
@@ -253,28 +238,31 @@ class Worker:
 
 async def amain() -> None:
     s = get_settings()
+    box = SecretBox(s.encryption_key)
     setup_logging(s.log_level)
     setup_tracing(s.service_name + "-worker")
     start_http_server(s.worker_metrics_port)
     pool = await db.open_pool(s.database_url, max_size=max(4, s.worker_concurrency + 2))
     await db.migrate(pool)
     r = Redis.from_url(s.redis_url)
+    sender = Sender(Allow(s.egress_allow), max_connections=s.worker_concurrency)
     provider = make_provider(
         s.llm_provider,
         api_key=s.llm_api_key,
         model=s.llm_model,
-        timeout_s=s.llm_timeout_s,
+        timeout_s=30,
         base_url=s.llm_base_url,
         mock_latency_ms=s.mock_latency_ms,
         mock_fail_rate=s.mock_fail_rate,
     )
-    w = Worker(s, pool, r, provider)
+    w = Worker(s, pool, r, {"http": HttpConsumer(sender, box), "triage": TriageConsumer(provider)})
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, w.stop.set)
     try:
         await w.run()
     finally:
+        await sender.aclose()
         await r.aclose()
         await pool.close()
 

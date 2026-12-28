@@ -1,42 +1,55 @@
-"""All settings come from the environment (12-factor). Defaults are safe for local development only."""
+"""All settings come from the environment (12-factor), prefix SURGE_. See .env.example."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="TRIAGE_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="SURGE_", env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql://triage:triage@localhost:5432/triage"
+    database_url: str = "postgresql://surge:surge@localhost:5432/surge"
     redis_url: str = "redis://localhost:6379/0"
 
-    # Webhook signing: HMAC-SHA256 over "<timestamp>.<raw body>". One secret per source, "source:secret,..."
-    webhook_secrets: str = "demo:dev-secret-change-me"
+    # Required, no default: encrypts webhook secrets in Postgres. Comma-separated; the first key encrypts,
+    # all of them can decrypt (that is how a key is rotated).
+    encryption_key: str = ""
+    # Optional: an admin API key that exists from the first start (at least 32 characters).
+    bootstrap_api_key: str = ""
+
     signature_tolerance_s: int = 300
+    # Destinations on private networks are blocked (SSRF) unless their host name or network is listed here.
+    egress_allow: str = ""
 
-    stream: str = "triage:events"
-    group: str = "triage-workers"
-    dlq_stream: str = "triage:dlq"
-    retry_zset: str = "triage:retry"
+    stream: str = "surge:work"
+    group: str = "surge-workers"
+    dlq_stream: str = "surge:dlq"
+    retry_zset: str = "surge:retry"
 
-    # Backpressure: refuse new events (503 + Retry-After) when this many are waiting.
+    # Backpressure: refuse new events (503 + Retry-After) when this many deliveries are waiting.
     max_backlog: int = 10_000
     # Load shedding per API process: answer 503 at once instead of queueing requests for seconds.
     max_inflight: int = 64
     db_acquire_timeout_s: float = 2.0
     stream_trim_maxlen: int = 200_000
 
+    # REST API rate limit per key (token bucket): steady rate and burst.
+    rate_limit_per_s: float = 10.0
+    rate_limit_burst: int = 50
+
     worker_concurrency: int = 16
     worker_batch: int = 32
-    max_attempts: int = 5
-    backoff_base_s: float = 0.5
-    backoff_cap_s: float = 60.0
-    visibility_timeout_s: float = 30.0
-    llm_timeout_s: float = 20.0
+    backoff_base_s: float = 5.0
+    backoff_cap_s: float = 3600.0
+    # How long a worker owns a delivery. Must be longer than the longest possible call.
+    lease_s: float = 45.0
+    # A queued delivery nobody touched for this long lost its Redis message: enqueue it again.
+    requeue_after_s: float = 300.0
+    # Finished events older than this are deleted. 0 = keep forever.
+    retention_days: int = 30
 
     llm_provider: str = Field(default="mock", description="mock | anthropic | openai")
     llm_model: str = "claude-haiku-4-5"
@@ -47,16 +60,13 @@ class Settings(BaseSettings):
 
     worker_metrics_port: int = 9100
     log_level: str = "INFO"
-    service_name: str = "triage"
+    service_name: str = "surge"
 
-    def secrets_by_source(self) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for part in self.webhook_secrets.split(","):
-            if ":" in part:
-                src, secret = part.split(":", 1)
-                if src.strip() and secret.strip():
-                    out[src.strip()] = secret.strip()
-        return out
+    @model_validator(mode="after")
+    def _check(self) -> Settings:
+        if self.bootstrap_api_key and len(self.bootstrap_api_key) < 32:
+            raise ValueError("SURGE_BOOTSTRAP_API_KEY must be at least 32 characters")
+        return self
 
 
 @lru_cache

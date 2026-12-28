@@ -227,7 +227,7 @@ def make_provider(
     if kind == "mock":
         return MockProvider(latency_ms=mock_latency_ms, fail_rate=mock_fail_rate)
     if not api_key:
-        raise RuntimeError(f"TRIAGE_LLM_API_KEY is required for provider {kind!r}")
+        raise RuntimeError(f"SURGE_LLM_API_KEY is required for provider {kind!r}")
     if kind == "anthropic":
         return AnthropicProvider(api_key, model, timeout_s, base_url)
     if kind == "openai":

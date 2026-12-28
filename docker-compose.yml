@@ -1,61 +1,93 @@
-# docker compose up --build   → API :8000, Grafana :3000 (admin/admin), Prometheus :9090, Jaeger :16686
+# make up          Surge on http://localhost:8000 (API docs: /docs), test receiver on :9000
+# make monitoring  the same plus Grafana :3000, Prometheus :9090, Jaeger :16686
+# Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
 x-app-env: &app-env
-  TRIAGE_DATABASE_URL: postgresql://triage:triage@postgres:5432/triage
-  TRIAGE_REDIS_URL: redis://redis:6379/0
-  TRIAGE_WEBHOOK_SECRETS: ${TRIAGE_WEBHOOK_SECRETS:-demo:dev-secret-change-me}
-  TRIAGE_LLM_PROVIDER: ${TRIAGE_LLM_PROVIDER:-mock}
-  TRIAGE_LLM_MODEL: ${TRIAGE_LLM_MODEL:-claude-haiku-4-5}
-  TRIAGE_LLM_API_KEY: ${TRIAGE_LLM_API_KEY:-}
-  TRIAGE_MOCK_LATENCY_MS: ${TRIAGE_MOCK_LATENCY_MS:-40}
-  TRIAGE_MOCK_FAIL_RATE: ${TRIAGE_MOCK_FAIL_RATE:-0.05}
-  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  SURGE_DATABASE_URL: postgresql://surge:surge@postgres:5432/surge
+  SURGE_REDIS_URL: redis://redis:6379/0
+  SURGE_ENCRYPTION_KEY: ${SURGE_ENCRYPTION_KEY:?run "make setup" first, it creates .env}
+  # Private hosts that destinations may use: the test receiver, and applications running on your own machine.
+  SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,host.docker.internal}
+  SURGE_BACKOFF_BASE_S: ${SURGE_BACKOFF_BASE_S:-5}
+  SURGE_BACKOFF_CAP_S: ${SURGE_BACKOFF_CAP_S:-3600}
+  SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
+  SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-4-5}
+  SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   OTEL_TRACES_SAMPLER: parentbased_traceidratio
   OTEL_TRACES_SAMPLER_ARG: "0.1"
 
 services:
   postgres:
     image: postgres:16-alpine
-    environment: { POSTGRES_USER: triage, POSTGRES_PASSWORD: triage, POSTGRES_DB: triage }
-    command: ["postgres", "-c", "max_connections=200", "-c", "synchronous_commit=${PG_SYNC_COMMIT:-on}"]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U triage"], interval: 2s, timeout: 3s, retries: 30 }
+    environment: { POSTGRES_USER: surge, POSTGRES_PASSWORD: surge, POSTGRES_DB: surge }
+    command: ["postgres", "-c", "max_connections=200"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U surge -h 127.0.0.1"], interval: 2s, timeout: 3s, retries: 30 }
 
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes: ["redisdata:/data"]
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 3s, retries: 30 }
 
   api:
     build: .
-    environment: *app-env
-    ports: ["127.0.0.1:8000:8000"]
+    image: surge:local
+    environment:
+      <<: *app-env
+      SURGE_BOOTSTRAP_API_KEY: ${SURGE_BOOTSTRAP_API_KEY:-}
+      SURGE_MAX_BACKLOG: ${SURGE_MAX_BACKLOG:-10000}
+      RECEIVER_SECRET: ${RECEIVER_SECRET:-} # only read by app/demo.py
+    ports: ["127.0.0.1:${SURGE_PORT:-8000}:8000"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-    healthcheck: { test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/readyz')"], interval: 3s, retries: 20 }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/readyz')"]
+      interval: 3s
+      retries: 20
 
   worker:
-    build: .
-    command: ["triage-worker"]
+    image: surge:local
+    command: ["surge-worker"]
     environment: *app-env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    stop_grace_period: 50s # longer than SURGE_LEASE_S, so running deliveries can finish
     depends_on:
       api: { condition: service_healthy }
     deploy:
       replicas: 2
 
+  # Stands in for your application; see app/receiver.py.
+  receiver:
+    image: surge:local
+    command: ["uvicorn", "app.receiver:from_env", "--factory", "--host", "0.0.0.0", "--port", "9000", "--no-access-log"]
+    environment: { RECEIVER_SECRET: "${RECEIVER_SECRET:?run make setup first}" }
+    ports: ["127.0.0.1:${RECEIVER_PORT:-9000}:9000"]
+    depends_on:
+      api: { condition: service_healthy } # only so that the image is built once
+
   prometheus:
+    profiles: [monitoring]
     image: prom/prometheus:v2.54.1
     volumes: ["./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
-    ports: ["127.0.0.1:9090:9090"]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
 
   grafana:
+    profiles: [monitoring]
     image: grafana/grafana:11.2.0
     environment: { GF_SECURITY_ADMIN_PASSWORD: admin, GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer }
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
 
   jaeger:
+    profiles: [monitoring]
     image: jaegertracing/all-in-one:1.60
     environment: { COLLECTOR_OTLP_ENABLED: "true" }
-    ports: ["127.0.0.1:16686:16686"]
+    ports: ["127.0.0.1:${JAEGER_PORT:-16686}:16686"]
+
+volumes:
+  pgdata:
+  redisdata:
