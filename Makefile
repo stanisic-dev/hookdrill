@@ -75,11 +75,13 @@ ui-dev: ui-install ## screen with hot reload on :5173, with the data of a runnin
 	cd ui && npm run dev
 
 # Two API replicas behind nginx. The tests kill one of them, so they get their own project and data.
-E2E = SURGE_PORT=18080 RECEIVER_PORT=19080 docker compose -p surge-e2e -f docker-compose.yml -f ui/e2e/compose.yml
+E2E_PORT ?= 18080
+E2E_RECEIVER_PORT ?= 19080
+E2E = SURGE_PORT=$(E2E_PORT) RECEIVER_PORT=$(E2E_RECEIVER_PORT) docker compose -p surge-e2e -f docker-compose.yml -f ui/e2e/compose.yml
 e2e: setup ui-install ## screen in a real browser, against the running product
 	cd ui && npx playwright install chromium
 	$(E2E) up -d --build --wait
-	cd ui && SURGE_URL=http://localhost:18080 SURGE_PROJECT=surge-e2e npm run e2e
+	cd ui && SURGE_URL=http://localhost:$(E2E_PORT) SURGE_PROJECT=surge-e2e npm run e2e
 
 e2e-down:
 	$(E2E) down -v
