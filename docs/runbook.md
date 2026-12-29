@@ -129,7 +129,7 @@ If it lasts longer, watch the number of waiting deliveries: at `SURGE_MAX_BACKLO
 2. `consumer.postgres` in the log: it cannot write and tries the same events again until it can. Repair Postgres.
 3. Start it: `docker compose up -d audit analytics`. It continues where it stopped. The topic keeps events for `SURGE_BUS_RETENTION_DAYS`; **a consumer that is away for longer misses events**.
 4. Where is it? `docker compose exec redpanda rpk group describe surge.deliveries.v1.audit`, column LAG.
-5. The sums are wrong because of a bug? Repair it, stop the consumer, `docker compose run --rm analytics surge-consumer analytics replay --rebuild`, start it again. This can only bring back what the topic still has.
+5. The sums are wrong because of a bug? Repair it, stop the consumer, `SURGE_BUS_BROKERS=redpanda:9092 docker compose run --rm analytics surge-consumer analytics replay --rebuild` (without the variable the bus is off), start it again. This can only bring back what the topic still has.
 
 ## SurgeWorkersCrash
 
