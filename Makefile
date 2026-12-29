@@ -15,7 +15,7 @@ up: setup        ## build and start Surge
 	docker compose up -d --build --wait
 
 demo: up         ## start, then send a signed webhook and follow it to the test receiver
-	docker compose exec -T api python -m app.demo
+	docker compose exec -T -e SURGE_PORT api python -m app.demo
 
 connect:         ## connect a sender with YOUR application and test it: make connect KIND=github URL=http://host.docker.internal:3000/webhooks
 	@KIND="$(KIND)" URL="$(URL)" NAME="$(NAME)" docker compose exec -T -e KIND -e URL -e NAME -e SECRET api python -m app.connect

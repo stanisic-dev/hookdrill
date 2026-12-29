@@ -88,7 +88,8 @@ def main() -> int:
     for name, ok in checks.items():
         print(f"   {'PASS' if ok else 'FAIL'}  {name}")
     call("DELETE", f"/sources/{src['id']}")
-    print("\nNow open the screen: http://localhost:8000 (the key is SURGE_BOOTSTRAP_API_KEY in .env).")
+    port = os.environ.get("SURGE_PORT") or "8000"
+    print(f"\nNow open the screen: http://localhost:{port} (the key is SURGE_BOOTSTRAP_API_KEY in .env).")
     return 0 if all(checks.values()) else 1
 
 
