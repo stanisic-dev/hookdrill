@@ -1,0 +1,13 @@
+$ python3 drills/bus_crash.py default 4
+default round 1: 9920 confirmed, 80 missing after the crash
+default round 2: 9240 confirmed, 300 missing after the crash
+default round 3: 9220 confirmed, 420 missing after the crash
+default round 4: 8320 confirmed, 40 missing after the crash
+default: 36700 confirmed, 840 lost
+
+$ python3 drills/bus_crash.py durable 4
+durable round 1: 2700 confirmed, 0 missing after the crash
+durable round 2: 1840 confirmed, 0 missing after the crash
+durable round 3: 2380 confirmed, 0 missing after the crash
+durable round 4: 1820 confirmed, 0 missing after the crash
+durable: 8740 confirmed, 0 lost
