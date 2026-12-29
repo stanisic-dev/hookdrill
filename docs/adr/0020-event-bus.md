@@ -10,7 +10,7 @@
 | Who gets it | one free worker | every kind of consumer, each its own copy |
 | Done means | confirmed one by one, in any order | everything up to an offset, in order |
 | Slow message | only that one waits | the rest of its partition waits behind it |
-| Afterwards | deleted | kept for 7 days, can be read again |
+| Afterwards | confirmed, never handed out again; only ids, the oldest are trimmed | kept for 7 days, can be read again |
 
 The last lines but one decide it. A webhook to a slow destination takes seconds and must not hold up the others, so work needs a confirmation per message. Consumers of facts need the opposite: order and history.
 
