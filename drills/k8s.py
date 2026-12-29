@@ -102,6 +102,7 @@ def create_cluster() -> None:
     else:
         # fmt: off
         sh("k3d", "cluster", "create", NAME, "--no-lb", "--wait", "--timeout", "240s",
+           "--api-port", f"127.0.0.1:{os.environ.get('CLUSTER_PORT', '16443')}",
            "-p", "127.0.0.1:18100:30080@server:0:direct", "-p", "127.0.0.1:19100:30090@server:0:direct",
            "--k3s-arg", "--disable=traefik@server:0", "--kubeconfig-update-default=false")
         # fmt: on
@@ -154,10 +155,11 @@ def up() -> None:
     say("image built")
     if not cluster_exists():
         create_cluster()
-        say(f"{TOOL} cluster created, Kubernetes {server_version()}")
+        say(f"{TOOL} cluster created")
     save_access()
+    until("Kubernetes answers", lambda: "Ready" in sh("kubectl", "get", "nodes", check=False).split(), 120)
     load_images()
-    say("image loaded into the cluster")
+    say(f"Kubernetes {server_version()} has the image")
     sh("kubectl", "create", "namespace", NS, check=False)
     install_keda()
     say("KEDA runs")
@@ -388,7 +390,7 @@ def too_many_connections(d: Drill) -> None:
     first = Counter(a[0] for a in d.sender.answers.values())
     d.say(f"first answer to the senders: {dict(first)}")
     fail()
-    # The repair is not `helm upgrade`: its migration job needs a connection too, and there is none. First fewer workers.
+    # The repair is not `helm upgrade`: its migration job needs a connection too. First fewer workers.
     pause_scaling(2)
     until("only two workers", lambda: len(pods("worker")) == 2, 120)
     d.say("autoscaling paused at 2 workers, now the right values can be installed")

@@ -1,0 +1,172 @@
+Starting Surge in a k3d cluster ...
+       0s  image built
+      22s  k3d cluster created
+      76s  Kubernetes v1.35.5+k3s1 has the image
+     150s  KEDA runs
+     244s  Postgres, Redis, Redpanda and the receiver run
+     282s  chart installed
+
+== smoke: The chart works: 30 webhooks are received, delivered, and arrive in both consumers of the event bus.
+   ok     every accepted id is stored (30 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+     8.6s  sender: 0 ids sent again
+    15.3s  all deliveries finished after 7 s
+    21.5s  the slowest one took 1 s: success after 1 s (reconciler has helped 0 times so far)
+   ok     sent = stored (30 and 30 ids)
+   ok     stored = finished (30 and 30 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (30 and 30 ids)
+   ok     no work was done twice
+   ok     finished = audit log (30 and 30 ids)
+   ok     audit and analytics count [30, 30] (2 s later)
+   ok     the migration job has applied 3 of 3 migrations
+PASS smoke
+
+== spike: More work than one worker can do. KEDA adds workers, the queue empties, and the workers go away again.
+    38.7s  sent 3000 webhooks, 80 per second; one worker manages 20
+    77.2s  the queue is empty
+   116.3s  back to one worker
+          time   workers wanted   ready   waiting   in progress   connections
+            6s            1          1        75         20           13
+           13s            5          1       565         20           13
+           30s            6          1      1435         17           13
+           40s            6          1      2467         20           13
+           51s            6          6      2057         93           28
+           61s            6          6      1195        120           28
+           72s            6          6       369        118           28
+           84s            6          6         0          0           28
+           95s            6          6         0          0           28
+          104s            3          3         0          0           19
+          117s            3          3         0          0           13
+   ok     every accepted id is stored (3000 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: up to 2467 deliveries were waiting
+   ok     the number of workers went from 1 to 6 (limit 6) and back to 1
+   ok     at most 29 database connections, 50 are allowed
+   117.9s  sender: 0 ids sent again
+   119.2s  all deliveries finished after 1 s
+   ok     sent = stored (3000 and 3000 ids)
+   ok     stored = finished (3000 and 3000 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (3000 and 3000 ids)
+   ok     no work was done twice
+   ok     finished = audit log (3000 and 3000 ids)
+   ok     audit and analytics count [3000, 3000] (3 s later)
+PASS spike
+
+== rolling_update: A new version while webhooks come in: every pod is replaced, no webhook is lost, no request is refused.
+   134.9s  update to k8s-2 finished after 130 s
+   ok     every accepted id is stored (5801 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: all 3 pods were replaced
+   153.0s  first answer to 5803 webhooks: {'accepted': 5801, 'unknown': 2}
+   ok     no webhook was refused during the update
+   ok     at most 1 % had to be sent again because a connection broke (2)
+   153.0s  at most 28 database connections while old and new pods ran together
+   153.0s  sender: 2 ids sent again
+   154.6s  all deliveries finished after 2 s
+   ok     sent = stored (5803 and 5803 ids)
+   ok     stored = finished (5803 and 5803 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (5803 and 5803 ids)
+   ok     no work was done twice
+   ok     finished = audit log (5803 and 5803 ids)
+   ok     audit and analytics count [5803, 5803] (4 s later)
+   ok     the old workers finished what they had begun (0 deliveries taken over)
+PASS rolling_update
+
+== bad_update: A version that cannot start. The update must stop by itself, while the old version keeps working.
+    88.0s  the update has given up after 45 s
+   ok     the fault was real: 1 new API pod that never became ready
+   ok     all 2 old API pods are still there
+   109.3s  rolled back
+   ok     every accepted id is stored (2188 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the senders have noticed nothing: {'accepted': 2188}
+   111.9s  sender: 0 ids sent again
+   112.9s  all deliveries finished after 1 s
+   ok     sent = stored (2188 and 2188 ids)
+   ok     stored = finished (2188 and 2188 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (2188 and 2188 ids)
+   ok     no work was done twice
+   ok     finished = audit log (2188 and 2188 ids)
+   ok     audit and analytics count [2188, 2188] (3 s later)
+PASS bad_update
+
+== pod_killed: Delete a worker and an API pod without any warning, while they are working.
+    19.9s  killed surge-worker-95f845668-nm9m4 and surge-api-8585b46bd7-g2qmg (deleted by force)
+    41.5s  Kubernetes has started replacements
+   ok     every accepted id is stored (243 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     both pods are gone, new ones have other names
+    45.2s  sender: 0 ids sent again
+    49.6s  all deliveries finished after 4 s
+   ok     sent = stored (243 and 243 ids)
+   ok     stored = finished (243 and 243 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (243 and 243 ids)
+   ok     no work was done twice
+   ok     finished = audit log (243 and 243 ids)
+   ok     audit and analytics count [243, 243] (3 s later)
+   ok     the fault was real: 6 deliveries were taken over from the dead worker
+PASS pod_killed
+
+== node_drain: Somebody empties a node for maintenance and asks for both API pods at once. Only one may go at a time.
+   ok     the second eviction is refused by the budget
+    44.0s  both pods were moved, one after the other
+   ok     every accepted id is stored (871 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     no webhook was refused: {'accepted': 871}
+    46.6s  sender: 0 ids sent again
+    48.1s  all deliveries finished after 1 s
+   ok     sent = stored (871 and 871 ids)
+   ok     stored = finished (871 and 871 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (871 and 871 ids)
+   ok     no work was done twice
+   ok     finished = audit log (871 and 871 ids)
+   ok     audit and analytics count [871, 871] (2 s later)
+PASS node_drain
+
+== too_many_connections: Why scaling has a limit: more workers than Postgres has connections make everything worse, not faster.
+   ok     the chart refuses to install this: can open 133 database connections, but only 50
+     0.6s  now with a lie about the database (maxConnections=500), to see what the check protects from
+   205.5s  installed, 20 workers are ready, and nothing looks wrong: without work each opens only 2
+   ok     the fault was real: Postgres (60) refused 103 connections during the wave
+   230.6s  first answer to the senders: {'accepted': 2640, 'refused': 2160}
+   235.8s  autoscaling paused at 2 workers, now the right values can be installed
+   ok     every accepted id is stored (2640 accepted)
+   ok     every refused id is really not stored (2160 refused)
+   ok     no answer except 2xx and an honest 503
+   367.2s  sender: 2160 ids sent again
+   368.3s  all deliveries finished after 1 s
+   ok     sent = stored (4800 and 4800 ids)
+   ok     stored = finished (4800 and 4800 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (4800 and 4800 ids)
+   ok     no work was done twice
+   ok     finished = audit log (4800 and 4800 ids)
+   ok     audit and analytics count [4800, 4800] (2 s later)
+PASS too_many_connections
+
+PASS  smoke                 12 checks     40 s
+PASS  spike                 14 checks    129 s
+PASS  rolling_update        15 checks    168 s
+PASS  bad_update            14 checks    124 s
+PASS  pod_killed            13 checks     62 s
+PASS  node_drain            13 checks     58 s
+PASS  too_many_connections  13 checks    377 s
