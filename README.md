@@ -198,7 +198,7 @@ transcripts. With `--control` it also makes the receiver fail, answer too late o
 ## Break it yourself
 
 ```bash
-make drill-all         # about 6 minutes, an own empty system, nothing left behind
+make drill-all         # about 9 minutes, an own empty system, nothing left behind
 make drill-redis_down  # one of them
 ```
 
@@ -252,6 +252,9 @@ flowchart LR
     W -- "failed: due time" --> R[(Redis sorted set)]
     R -- "time is up" --> Q
     W -- "is anything missing?" --> P
+    P -. "outbox (optional)" .-> L[Relay]
+    L -.-> K[[Kafka topic]]
+    K -.-> C[audit log,<br/>analytics, yours]
 ```
 
 * **Postgres is the truth, Redis only carries ids.** A lost Redis message costs time, never a webhook.
@@ -269,14 +272,60 @@ flowchart LR
 | `app/worker.py`, `app/retry.py` | forwarding, retries, recovery |
 | `app/egress.py` | the only place that sends requests; SSRF protection |
 | `app/v1.py`, `app/auth.py` | REST API, keys, rate limit |
+| `app/relay.py`, `app/bus_consumers.py` | from the outbox to the event bus; audit log and analytics |
 | `app/live.py`, `ui/src/live.ts` | the live channel, both ends |
 | `app/lab.py` | test webhooks, practice faults |
 | `ui/` | the screen |
-| `app/simulator.py`, `drills/run.py` | the simulator, the drills |
+| `app/simulator.py`, `drills/` | the simulator, the drills |
+| `deploy/helm/surge/`, `deploy/k8s/` | the Helm chart, and small databases to try it with |
+| `deploy/terraform/gke/` | a small cluster in Google Cloud; checked, never applied |
 | `app/migrations/` | database schema |
 
 A destination can also have `"kind": "triage"`: a built-in example of an application behind the gateway, in which a language model
 sorts support tickets. It uses a mock by default and never calls a real model without your key.
+
+## Event bus (optional)
+
+`make bus` adds [Redpanda](https://www.redpanda.com), which speaks the Kafka protocol. Every finished delivery then becomes an event on the topic `surge.deliveries.v1`, and any number of programs can read it, each at its own speed. Two are included: an audit log (`GET /v1/audit`) and statistics per minute (`GET /v1/analytics`).
+
+* The event is written in the same database statement as the result of the delivery (*outbox*), so none is missing and none is invented. If the bus is down, deliveries go on and the events wait.
+* Events of one conversation stay in order. An event can arrive twice; both consumers notice it.
+* A consumer can start again from the beginning: `surge-consumer analytics replay --rebuild` deletes its sums and counts the last 7 days again.
+
+Why the work queue stays in Redis, and when one of the two systems would be enough: [ADR 20](docs/adr/0020-event-bus.md).
+
+## On Kubernetes
+
+There is a [Helm chart](deploy/helm/surge). **It has run in local clusters only** (k3d and kind, one node), never in a cloud and never in production. To try it you need Docker and about 4 GB of memory:
+
+```bash
+./scripts/tools.sh && export PATH="$PWD/.tools:$PATH"   # helm, kubectl, k3d, kind, kubeconform; checksums are verified
+make k8s-up        # a cluster with Postgres, Redis, Redpanda, KEDA and Surge; listens on 127.0.0.1 only
+make k8s-drills    # break it; one of them: python3 drills/k8s.py spike
+make k8s-down
+```
+
+In your own cluster, bring your own Postgres and Redis and create a Secret; [values.yaml](deploy/helm/surge/values.yaml) explains every setting.
+
+```
+PASS  smoke                 12 checks     40 s
+PASS  spike                 14 checks    129 s
+PASS  rolling_update        15 checks    168 s
+PASS  bad_update            14 checks    124 s
+PASS  pod_killed            13 checks     62 s
+PASS  node_drain            13 checks     58 s
+PASS  too_many_connections  13 checks    377 s
+```
+
+(2026-12-29, k3d with Kubernetes 1.35, on a busy shared machine, commit `fe7ab7e`. The full text is in [drills/example-output-k8s.txt](drills/example-output-k8s.txt).) As above, every drill compares ids. What they showed:
+
+* **spike**: 3,000 webhooks, 80 per second, while one worker manages 20. The workers went from 1 to 6, the queue emptied, and they went back to 1.
+* **rolling_update**: every pod was replaced under load. Of 5,803 webhooks none was lost; two senders saw a broken connection and sent again.
+* **too_many_connections**: with 20 workers and a Postgres that allows 60 connections, everything looked healthy until the first wave. Then 2,160 of 4,800 webhooks were refused (and accepted later). The chart refuses such a setting; the drill has to lie to it.
+
+Three things did not work the first time, and only the drills noticed: the autoscaler could not find Redis and did nothing while everything looked green; the test sender reused connections that had been closed; and when all connections were taken, `helm upgrade` could not repair it, because its migration job needs one too. The first is now checked by the chart, the last is in the [runbook](docs/runbook.md).
+
+There are also Terraform files for a small GKE Autopilot cluster. They pass `terraform validate` and **were never applied**; what a trial would cost is in [COST.md](deploy/terraform/gke/COST.md).
 
 ## Monitoring
 
@@ -287,7 +336,7 @@ Surge has two objectives (SLO), and Prometheus calculates how fast the allowed f
 * **99.9 %** of webhooks are stored; a wrong signature is the sender's mistake and does not count;
 * for **99 %** of deliveries the first try starts **within 5 seconds**.
 
-There are 12 alerts. Each has a test (`make alerts`) and a section in the [runbook](docs/runbook.md) that says what to do. Tests with invented numbers were not enough: when we stopped all workers of a running system, a wrong alert fired
+There are 14 alerts. Each has a test (`make alerts`) and a section in the [runbook](docs/runbook.md) that says what to do. Tests with invented numbers were not enough: when we stopped all workers of a running system, a wrong alert fired
 and the queue depth stood still ([ADR 18](docs/adr/0018-slo-and-alerts.md)). There is no Alertmanager here, so nobody gets called; you see alerts in Prometheus and as marks in Grafana.
 
 ![Grafana after all workers were stopped for 110 seconds](docs/img/grafana.png)
@@ -302,7 +351,7 @@ make ci          # or one of: make lint, unit, integration, audit, alerts, ui, i
 make e2e         # the screen in a real browser (Node 22); then make e2e-down
 ```
 
-Integration tests use a real Postgres and Redis (started by Docker) and a real HTTP receiver. They cover, among other things: a worker that
+Integration tests use a real Postgres, Redis and Redpanda (started by Docker) and a real HTTP receiver. They cover, among other things: a worker that
 dies after the receiver did the work but before the answer was recorded, a worker that comes back too late, lost Redis data, a duplicate message during a backoff, DNS rebinding, concurrent
 replays, and pagination while new rows arrive. Signature checks are compared with the test vector GitHub publishes and with
 the official Stripe and Standard Webhooks libraries.
@@ -310,7 +359,7 @@ the official Stripe and Standard Webhooks libraries.
 The browser tests run against two API processes behind nginx. They add a connection, send a webhook, break the receiver and wait for the recovery; replay dead letters; kill a worker;
 kill the API process the browser is connected to; stop Redis; and look for text that is cut off at 1440, 768 and 390 pixels.
 
-GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs the same `make` targets plus `make e2e`, `make demo`, `make simulate` and `make drill-all`. **It has never run yet**: it runs for the first time
+GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs the same `make` targets plus `make e2e`, `make demo`, `make simulate`, `make drill-all`, the Terraform check, and an installation of the chart in a kind cluster. **It has never run yet**: it runs for the first time
 when this version is pushed. Until then, the only evidence is that every step passes locally.
 
 ## Load test
