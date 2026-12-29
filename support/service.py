@@ -1,7 +1,7 @@
-"""The support service: what the shop runs behind Surge. Surge delivers a ticket as a webhook, the agent prepares a
-reply, a person decides.
+"""The support service: what the shop runs behind Hookdrill. Hookdrill delivers a ticket as a webhook, the agent
+prepares a reply, a person decides.
 
-    POST /hook                      from Surge, signed
+    POST /hook                      from Hookdrill, signed
     GET  /tickets?status=waiting    everything below needs `Authorization: Bearer SUPPORT_API_KEY`
     GET  /tickets/{id}              the proposal, and what the agent looked up
     POST /tickets/{id}/decision     {"action": "approve" | "reject", "text": "..."}
@@ -128,7 +128,7 @@ def create_app(desk: Desk, secret: str, api_key: str) -> FastAPI:
 
     @app.post("/hook")
     async def hook(request: Request) -> JSONResponse:
-        """Only stores the ticket. The model needs seconds, and Surge should not wait for it."""
+        """Only stores the ticket. The model needs seconds, and Hookdrill should not wait for it."""
         body = await request.body()
         try:
             id_ = verify(SourceKind.standard, [secret], dict(request.headers), body).external_id
@@ -198,15 +198,15 @@ async def main() -> None:
     pool = await open_pool(env["SUPPORT_DATABASE_URL"], 1, 10)
     embedder = kb.Embedder()
     log.info("articles", **await kb.sync(pool, embedder, kb.read_articles()))
-    kind = env.get("SURGE_LLM_PROVIDER", "mock")
+    kind = env.get("HOOKDRILL_LLM_PROVIDER", "mock")
     model: Model = OfflineModel()
     if kind != "mock":
         model = make_model(
             kind,
-            api_key=env.get("SURGE_LLM_API_KEY", ""),
-            model=env.get("SURGE_LLM_MODEL", "claude-haiku-5-5"),
+            api_key=env.get("HOOKDRILL_LLM_API_KEY", ""),
+            model=env.get("HOOKDRILL_LLM_MODEL", "claude-haiku-5-5"),
             timeout_s=30,
-            base_url=env.get("SURGE_LLM_BASE_URL", ""),
+            base_url=env.get("HOOKDRILL_LLM_BASE_URL", ""),
         )
     app = create_app(Desk(pool, model, embedder), env["RECEIVER_SECRET"], env["SUPPORT_API_KEY"])
     await uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=9200, access_log=False)).serve()  # noqa: S104

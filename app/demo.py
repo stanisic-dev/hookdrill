@@ -18,7 +18,7 @@ RECEIVER = os.environ.get("DEMO_RECEIVER", "http://receiver:9000")
 
 
 def main() -> int:
-    key = os.environ["SURGE_BOOTSTRAP_API_KEY"]
+    key = os.environ["HOOKDRILL_BOOTSTRAP_API_KEY"]
     c = httpx.Client(base_url=API, headers={"authorization": f"Bearer {key}"}, timeout=10)
     receiver = httpx.Client(base_url=RECEIVER, timeout=10)
 
@@ -30,7 +30,7 @@ def main() -> int:
     def named(path: str, name: str) -> Any:
         return next((x for x in call("GET", path) if x["name"] == name), None)
 
-    print("1. Destination: where Surge forwards to (the test receiver in this compose file)")
+    print("1. Destination: where Hookdrill forwards to (the test receiver in this compose file)")
     dest = named("/destinations", "demo-receiver") or call(
         "POST",
         "/destinations",
@@ -73,7 +73,7 @@ def main() -> int:
     again = send("order-1")
     print(f"   HTTP {again.status_code} {again.text}")
 
-    print("5. The receiver breaks for two requests, so Surge retries with growing pauses")
+    print("5. The receiver breaks for two requests, so Hookdrill retries with growing pauses")
     receiver.post("/fail", params={"times": 2})
     two = follow(send("order-2").json()["id"])
 
@@ -88,8 +88,8 @@ def main() -> int:
     for name, ok in checks.items():
         print(f"   {'PASS' if ok else 'FAIL'}  {name}")
     call("DELETE", f"/sources/{src['id']}")
-    port = os.environ.get("SURGE_PORT") or "8000"
-    print(f"\nNow open the screen: http://localhost:{port} (the key is SURGE_BOOTSTRAP_API_KEY in .env).")
+    port = os.environ.get("HOOKDRILL_PORT") or "8000"
+    print(f"\nNow open the screen: http://localhost:{port} (the key is HOOKDRILL_BOOTSTRAP_API_KEY in .env).")
     return 0 if all(checks.values()) else 1
 
 

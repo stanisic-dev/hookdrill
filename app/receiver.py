@@ -105,15 +105,15 @@ class TestReceiver:
         self.received.append(
             {
                 "webhook_id": msg_id,
-                "source": headers.get("surge-source"),
-                "attempt": headers.get("surge-attempt"),
+                "source": headers.get("hookdrill-source"),
+                "attempt": headers.get("hookdrill-attempt"),
                 "body": body[:2000].decode("utf-8", "replace"),
                 "at": time.time(),
             }
         )
 
     def _api(self) -> FastAPI:
-        app = FastAPI(title="Surge test receiver")
+        app = FastAPI(title="Hookdrill test receiver")
 
         @app.get("/received")
         async def list_received() -> dict[str, Any]:

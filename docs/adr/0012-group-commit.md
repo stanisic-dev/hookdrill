@@ -1,6 +1,6 @@
 # 12. Store webhooks in groups, one commit for many
 
-**Problem.** Surge accepted about 90 webhooks per second and then stopped getting faster, although Postgres had CPU left. Three quarters of the samples of its active connections were waiting in
+**Problem.** Hookdrill accepted about 90 webhooks per second and then stopped getting faster, although Postgres had CPU left. Three quarters of the samples of its active connections were waiting in
 `WALWrite`: every commit waits until the disk has really written it (`fdatasync`), and this disk manages about 226 of those per second. One webhook needed four to five commits.
 
 **Choice.** `app/batcher.py`: webhooks that arrive while a write is running form the next group and are stored with one statement and one commit. Nobody waits for a timer, so a single webhook is as fast as before. The workers do the

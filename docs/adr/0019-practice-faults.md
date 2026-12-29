@@ -4,7 +4,7 @@
 
 **Choice.** Six scenarios on the Live page. They send really signed webhooks through the same function that handles requests from outside, and break the built-in test receiver, or one worker, for a few seconds. Limits:
 
-* off unless `SURGE_LAB=true` (`docker-compose.yml` sets it, because that file is for trying Surge out);
+* off unless `HOOKDRILL_LAB=true` (`docker-compose.yml` sets it, because that file is for trying Hookdrill out);
 * only with a key that has the permission `admin`;
 * only from a source whose destinations are *all* the test receiver, so no real application ever gets invented orders;
 * one at a time, and each one ends by itself, also when the API that started it dies.

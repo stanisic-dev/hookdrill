@@ -32,12 +32,12 @@ code: 6be3880
 Model name:                              AMD EPYC Processor (with IBPB)
 BIOS Model name:                         pc-i440fx-9.0  CPU @ 2.0GHz
 cpu pressure at start: some avg10=17.32 avg60=33.05 avg300=44.54 total=11106071596
-/surgebench-api-1 NanoCpus=1000000000
-/surgebench-api-2 NanoCpus=1000000000
-/surgebench-lb-1 NanoCpus=1000000000
-/surgebench-postgres-1 NanoCpus=2000000000
-/surgebench-prometheus-1 NanoCpus=0
-/surgebench-receiver-1 NanoCpus=1000000000
-/surgebench-redis-1 NanoCpus=1000000000
-/surgebench-worker-1 NanoCpus=1000000000
-/surgebench-worker-2 NanoCpus=1000000000
+/hookdrillbench-api-1 NanoCpus=1000000000
+/hookdrillbench-api-2 NanoCpus=1000000000
+/hookdrillbench-lb-1 NanoCpus=1000000000
+/hookdrillbench-postgres-1 NanoCpus=2000000000
+/hookdrillbench-prometheus-1 NanoCpus=0
+/hookdrillbench-receiver-1 NanoCpus=1000000000
+/hookdrillbench-redis-1 NanoCpus=1000000000
+/hookdrillbench-worker-1 NanoCpus=1000000000
+/hookdrillbench-worker-2 NanoCpus=1000000000

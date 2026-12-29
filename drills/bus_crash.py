@@ -15,7 +15,7 @@ import time
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 
-NAME, BUS = "surge-bus-crash", "127.0.0.1:39194"
+NAME, BUS = "hookdrill-bus-crash", "127.0.0.1:39194"
 DURABLE = ["--unsafe-bypass-fsync=false", "--set", "redpanda.write_caching_default=false"]
 
 

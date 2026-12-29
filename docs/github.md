@@ -1,6 +1,6 @@
 # GitHub webhooks
 
-**Why at all?** GitHub waits at most 10 seconds for an answer and [does not send a failed webhook again by itself](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries). If your application is down for a minute during a deploy, those events are gone until somebody presses *Redeliver*. With Surge in between, they wait.
+**Why at all?** GitHub waits at most 10 seconds for an answer and [does not send a failed webhook again by itself](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries). If your application is down for a minute during a deploy, those events are gone until somebody presses *Redeliver*. With Hookdrill in between, they wait.
 
 1. Connect your application ([which URL?](connect.md#where-is-your-application)):
 
@@ -14,11 +14,11 @@
 
    | field | value |
    |---|---|
-   | Payload URL | `https://<address of Surge>/webhooks/github` ([how Surge gets a public address](connect.md#let-the-sender-reach-surge)) |
+   | Payload URL | `https://<address of Hookdrill>/webhooks/github` ([how Hookdrill gets a public address](connect.md#let-the-sender-reach-hookdrill)) |
    | Content type | `application/json` |
    | Secret | the one from step 1 |
 
-3. GitHub sends a `ping` at once. It has to appear on the *Live* page of Surge, and in GitHub under *Recent Deliveries* with the answer `202`.
+3. GitHub sends a `ping` at once. It has to appear on the *Live* page of Hookdrill, and in GitHub under *Recent Deliveries* with the answer `202`.
 
 **Without a public address**, while you develop: the [GitHub CLI forwards webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing) of a repository to your machine.
 
@@ -39,8 +39,8 @@ curl -s localhost:8000/webhooks/github -H "x-hub-signature-256: sha256=$SIG" -H 
 ## Good to know
 
 * Your application still gets `X-GitHub-Event`, `X-GitHub-Delivery` and `X-Hub-Signature-256`, so existing code keeps working.
-* After Surge has accepted an event, use *Replay* in Surge, not *Redeliver* in GitHub: that reuses the id, and Surge answers "duplicate".
-* If Surge itself was down or refused with `503`, the event is not stored. Then *Redeliver* in GitHub is right.
+* After Hookdrill has accepted an event, use *Replay* in Hookdrill, not *Redeliver* in GitHub: that reuses the id, and Hookdrill answers "duplicate".
+* If Hookdrill itself was down or refused with `503`, the event is not stored. Then *Redeliver* in GitHub is right.
 * GitHub signs neither the time nor the delivery id. Somebody who has recorded a request could send it again with another id. HTTPS prevents the recording.
 
 *Checked with the test vector GitHub publishes and with requests signed as above. Not yet with a real repository.*

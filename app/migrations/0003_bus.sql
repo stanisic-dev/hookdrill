@@ -1,4 +1,4 @@
--- The event bus (app/relay.py, app/bus_consumers.py). Without SURGE_BUS_BROKERS all of these stay empty.
+-- The event bus (app/relay.py, app/bus_consumers.py). Without HOOKDRILL_BUS_BROKERS all of these stay empty.
 
 -- Transactional outbox: written by the same statement that finishes a delivery, deleted when the bus has it.
 CREATE TABLE outbox (

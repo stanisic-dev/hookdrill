@@ -1,4 +1,4 @@
--- The example has its own database: Surge itself needs neither pgvector nor any of these tables.
+-- The example has its own database: Hookdrill itself needs neither pgvector nor any of these tables.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS articles (

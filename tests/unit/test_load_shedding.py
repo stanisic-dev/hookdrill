@@ -26,7 +26,7 @@ def test_url_names_never_become_metric_labels() -> None:
     from prometheus_client import REGISTRY
 
     TestClient(create_app(Settings(max_inflight=0))).post("/webhooks/random-attacker-path", content=b"{}")
-    labels = {s.labels.get("source") for m in REGISTRY.collect() for s in m.samples if m.name == "surge_webhooks"}
+    labels = {s.labels.get("source") for m in REGISTRY.collect() for s in m.samples if m.name == "hookdrill_webhooks"}
     assert "random-attacker-path" not in labels
 
 

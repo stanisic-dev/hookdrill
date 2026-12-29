@@ -2,7 +2,7 @@
 
 **Problem.** A program that sends bursts, broken requests and forged signatures to any URL is an attack tool.
 
-**Choice.** Three groups of targets. *Local*: this machine, and hosts the operator put in `SURGE_EGRESS_ALLOW`; up to 500 requests per second. *Public*: only after the host itself serves a token under `/.well-known/surge-challenge`. The token is an HMAC of the
+**Choice.** Three groups of targets. *Local*: this machine, and hosts the operator put in `HOOKDRILL_EGRESS_ALLOW`; up to 500 requests per second. *Public*: only after the host itself serves a token under `/.well-known/hookdrill-challenge`. The token is an HMAC of the
 host with a private key, it is checked before every run, and even then the limit is 20 requests per second and 1,000 in total. *Everything else* (other private addresses, cloud metadata): never. The address is fixed after the check, so DNS cannot
 point somewhere else in the middle of a run, and redirects are not followed.
 

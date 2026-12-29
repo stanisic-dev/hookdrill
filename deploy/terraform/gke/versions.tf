@@ -7,7 +7,7 @@ terraform {
     }
   }
   # The state stays on this machine. For more than one person: a bucket, which also prevents two runs at once.
-  # backend "gcs" { bucket = "...", prefix = "surge" }
+  # backend "gcs" { bucket = "...", prefix = "hookdrill" }
 }
 
 provider "google" {

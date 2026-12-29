@@ -2,23 +2,23 @@
 # with `helm uninstall`. For trying things out, deploy/k8s/local.yaml has small ones.
 
 image:
-  repository: surge
+  repository: hookdrill
   tag: "" # empty = appVersion. Use a tag that is never moved, e.g. the commit
   pullPolicy: IfNotPresent
 
 # Name of a Secret that you create. It is not in the values, because values end up in Git and in `helm get values`.
-#   database-url        postgresql://user:password@host:5432/surge
+#   database-url        postgresql://user:password@host:5432/hookdrill
 #   redis-url           redis://host:6379/0
 #   encryption-key      32 random bytes, url-safe base64
 #   bootstrap-api-key   first admin key, 32+ characters
 existingSecret: ""
 
-# Everything else from app/config.py, as SURGE_<NAME>.
+# Everything else from app/config.py, as HOOKDRILL_<NAME>.
 config:
-  SURGE_LAB: "false"
-  SURGE_LEASE_S: "45"
-  SURGE_WORKER_CONCURRENCY: "256"
-  # SURGE_EGRESS_ALLOW: my-app.default.svc.cluster.local
+  HOOKDRILL_LAB: "false"
+  HOOKDRILL_LEASE_S: "45"
+  HOOKDRILL_WORKER_CONCURRENCY: "256"
+  # HOOKDRILL_EGRESS_ALLOW: my-app.default.svc.cluster.local
 
 api:
   replicas: 2
@@ -35,7 +35,7 @@ worker:
     max: 10
     # Add workers until each has at most this many deliveries that nobody has taken yet ...
     waitingPerWorker: 100
-    # ... and at most this many in progress. Keep it below SURGE_WORKER_CONCURRENCY, otherwise full workers look fine.
+    # ... and at most this many in progress. Keep it below HOOKDRILL_WORKER_CONCURRENCY, otherwise full workers look fine.
     inProgressPerWorker: 200
     pollSeconds: 5
     # Scale in only when the lower number was enough for this long; a spike rarely comes alone.
@@ -48,7 +48,7 @@ worker:
 # The event bus. Off = no relay, no consumers, nothing is written to the outbox.
 bus:
   brokers: ""
-  consumers: { audit: 1, analytics: 1 } # more than SURGE_BUS_PARTITIONS (6) of one kind have nothing to do
+  consumers: { audit: 1, analytics: 1 } # more than HOOKDRILL_BUS_PARTITIONS (6) of one kind have nothing to do
   resources:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 256Mi }
@@ -58,6 +58,6 @@ bus:
 database:
   maxConnections: 100 # SHOW max_connections. Behind PgBouncer: its max_client_conn
   reserved: 10 # for superusers, backups, a person with psql
-  poolSize: 5 # per API or worker process (SURGE_DB_POOL_SIZE)
+  poolSize: 5 # per API or worker process (HOOKDRILL_DB_POOL_SIZE)
 
 podDisruptionBudget: { enabled: true }

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
-export const KEY = process.env.SURGE_KEY ?? "";
+export const KEY = process.env.HOOKDRILL_KEY ?? "";
 
 export async function login(page: Page) {
   await page.goto("/");

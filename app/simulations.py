@@ -76,7 +76,7 @@ class Challenge(BaseModel):
 
 @router.post("/challenge", dependencies=[Admin])
 async def challenge(body: ChallengeIn, request: Request) -> Challenge:
-    """What a host must serve to prove that you control it. Not needed for hosts in SURGE_EGRESS_ALLOW."""
+    """What a host must serve to prove that you control it. Not needed for hosts in HOOKDRILL_EGRESS_ALLOW."""
     checked(request, body.url)
     key = request.app.state.settings.encryption_key
     return Challenge(

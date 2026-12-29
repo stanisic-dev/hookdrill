@@ -29,7 +29,7 @@ class Sums(BaseModel):
 
 
 class Report(BaseModel):
-    bus: bool = Field(description="false: the event bus is off (SURGE_BUS_BROKERS), so nothing new is counted")
+    bus: bool = Field(description="false: the event bus is off (HOOKDRILL_BUS_BROKERS), so nothing new is counted")
     items: list[Sums]
 
 

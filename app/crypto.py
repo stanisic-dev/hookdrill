@@ -13,11 +13,11 @@ class SecretBox:
     def __init__(self, keys: str) -> None:
         parts = [k.strip() for k in keys.split(",") if k.strip()]
         if not parts:
-            raise RuntimeError("SURGE_ENCRYPTION_KEY is not set (run `make setup`, it writes one to .env)")
+            raise RuntimeError("HOOKDRILL_ENCRYPTION_KEY is not set (run `make setup`, it writes one to .env)")
         try:
             self._f = MultiFernet([Fernet(k) for k in parts])
         except ValueError as e:
-            raise RuntimeError("SURGE_ENCRYPTION_KEY must be 32 random bytes in url-safe base64") from e
+            raise RuntimeError("HOOKDRILL_ENCRYPTION_KEY must be 32 random bytes in url-safe base64") from e
 
     def encrypt(self, plain: str) -> str:
         return self._f.encrypt(plain.encode()).decode()
@@ -26,4 +26,4 @@ class SecretBox:
         try:
             return self._f.decrypt(token.encode()).decode()
         except InvalidToken as e:
-            raise RuntimeError("cannot decrypt a stored secret: SURGE_ENCRYPTION_KEY does not match") from e
+            raise RuntimeError("cannot decrypt a stored secret: HOOKDRILL_ENCRYPTION_KEY does not match") from e

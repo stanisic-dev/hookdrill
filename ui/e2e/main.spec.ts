@@ -3,7 +3,7 @@ import { api, connection, docker, isLive, KEY, link, login, unique } from "./hel
 
 test("a wrong key is refused, log out forgets the key", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("API key").fill("srg_this-is-not-a-valid-key-at-all-0000");
+  await page.getByLabel("API key").fill("hkd_this-is-not-a-valid-key-at-all-0000");
   await page.getByRole("button", { name: "Open" }).click();
   await expect(page.getByRole("alert")).toHaveText("This key is not valid.");
   await login(page);
@@ -119,7 +119,7 @@ test("the API replica behind the live view dies: the browser moves to the other 
   page,
   request,
 }) => {
-  test.skip(!process.env.SURGE_PROJECT, "needs two API replicas (make e2e)");
+  test.skip(!process.env.HOOKDRILL_PROJECT, "needs two API replicas (make e2e)");
   const { source } = await connection(request, unique("replica"));
   await login(page);
   const server = await link(page).getAttribute("data-server");
@@ -140,14 +140,14 @@ test("the API replica behind the live view dies: the browser moves to the other 
 });
 
 test("without Redis webhooks are still accepted, and the screen says what is wrong", async ({ page, request }) => {
-  test.skip(!process.env.SURGE_PROJECT, "stops a container (make e2e)");
+  test.skip(!process.env.HOOKDRILL_PROJECT, "stops a container (make e2e)");
   const { source } = await connection(request, unique("redis"));
   await login(page);
   const redis = docker(
     "ps",
     "-q",
     "--filter",
-    `label=com.docker.compose.project=${process.env.SURGE_PROJECT}`,
+    `label=com.docker.compose.project=${process.env.HOOKDRILL_PROJECT}`,
     "--filter",
     "label=com.docker.compose.service=redis",
   );

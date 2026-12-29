@@ -4,6 +4,6 @@ output "kubectl" {
 }
 
 output "image_repository" {
-  description = "Push the image here and give this to the chart: --set image.repository=.../surge"
+  description = "Push the image here and give this to the chart: --set image.repository=.../hookdrill"
   value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
 }

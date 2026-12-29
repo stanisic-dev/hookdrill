@@ -1,16 +1,16 @@
 # Support example: an agent that prepares replies
 
-What somebody could build behind Surge: a shop gets a support ticket as a webhook, an agent looks up the order and the help articles and proposes a reply, a person approves it. The shop (Northpeak), its articles, orders and customers are invented. No mail is sent; "sent" is a row in a table.
+What somebody could build behind Hookdrill: a shop gets a support ticket as a webhook, an agent looks up the order and the help articles and proposes a reply, a person approves it. The shop (Northpeak), its articles, orders and customers are invented. No mail is sent; "sent" is a row in a table.
 
 ```bash
-make support     # starts it next to Surge, sends one ticket through and approves the reply
+make support     # starts it next to Hookdrill, sends one ticket through and approves the reply
 ```
 
-Without a key, a small stand-in quotes the best article ([offline.py](offline.py)). For a real model, set `SURGE_LLM_PROVIDER`, `SURGE_LLM_MODEL` and `SURGE_LLM_API_KEY` in `.env`.
+Without a key, a small stand-in quotes the best article ([offline.py](offline.py)). For a real model, set `HOOKDRILL_LLM_PROVIDER`, `HOOKDRILL_LLM_MODEL` and `HOOKDRILL_LLM_API_KEY` in `.env`.
 
 ```mermaid
 flowchart LR
-  S[Surge] -- signed webhook --> T[(ticket)] --> think
+  S[Hookdrill] -- signed webhook --> T[(ticket)] --> think
   think -- looks something up --> act -- result --> think
   think -- proposes a reply --> review{{a person decides}}
   think -- cannot or must not --> escalate

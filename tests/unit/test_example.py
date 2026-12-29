@@ -21,7 +21,7 @@ SECRET = "whsec_" + base64.b64encode(b"example-test-secret-0123").decode()
 async def test_the_example_survives_the_simulator(tmp_path):
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
-    env = os.environ | {"SURGE_SECRET": SECRET, "PORT": str(port), "DATABASE": str(tmp_path / "example.db")}
+    env = os.environ | {"HOOKDRILL_SECRET": SECRET, "PORT": str(port), "DATABASE": str(tmp_path / "example.db")}
     p = subprocess.Popen([sys.executable, str(EXAMPLE)], env=env, stdout=subprocess.DEVNULL)  # noqa: ASYNC220
     try:
         for _ in range(100):

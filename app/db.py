@@ -77,7 +77,9 @@ async def prepare(pool: Pool, migrate_now: bool) -> None:
         if row and row["there"]:
             done = {r["name"] for r in await (await c.execute("SELECT name FROM schema_migrations")).fetchall()}
     if missing := [f.name for f in _files() if f.name not in done]:
-        raise RuntimeError(f"the database schema is too old, run surge-migrate first. Missing: {', '.join(missing)}")
+        raise RuntimeError(
+            f"the database schema is too old, run hookdrill-migrate first. Missing: {', '.join(missing)}"
+        )
 
 
 async def _migrate() -> None:

@@ -1,7 +1,7 @@
 """Practice faults, started from the screen: break the built-in test receiver or a worker, and watch the recovery.
 
-Only for trying things out, so SURGE_LAB is off unless you switch it on (docker-compose.yml does). Scenarios send
-webhooks only to this Surge, for a source whose destinations are all the built-in test receiver. Every fault ends by
+Only for trying things out, so HOOKDRILL_LAB is off unless you switch it on (docker-compose.yml does). Scenarios send
+webhooks only to this Hookdrill, for a source whose destinations are all the built-in test receiver. Every fault ends by
 itself, also when the browser or this process is gone: the receiver gets the end time together with the fault.
 
 Also here, and always available: POST /v1/sources/{id}/test sends one correctly signed webhook to a source."""
@@ -73,7 +73,7 @@ async def target(request: Request, source_id: UUID) -> Target:
 
 class TestIn(In):
     type: str = Field(default="test.ping", pattern=r"^[A-Za-z0-9._/-]{1,100}$")
-    data: dict[str, Any] = Field(default={"message": "Hello from Surge"})
+    data: dict[str, Any] = Field(default={"message": "Hello from Hookdrill"})
 
 
 class TestOut(BaseModel):
@@ -176,7 +176,7 @@ async def start(body: RunIn, request: Request) -> dict[str, Any]:
     st = request.app.state
     s: Settings = st.settings
     if not s.lab:
-        raise ApiError(409, "lab_off", "practice faults are switched off, see SURGE_LAB")
+        raise ApiError(409, "lab_off", "practice faults are switched off, see HOOKDRILL_LAB")
     if body.scenario not in {x.id for x in SCENARIOS}:
         raise ApiError(422, "unknown_scenario", "no such scenario")
     to = await target(request, body.source_id)

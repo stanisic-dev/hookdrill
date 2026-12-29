@@ -4,14 +4,14 @@ import { DeliveryDrawer } from "./DeliveryDrawer";
 import type { Delivery } from "./deliveries";
 import { Icon } from "./icons";
 import { Action, Confirm, count, DeliveryTable, Empty, Loading, Panel, Problem, statusLabel } from "./parts";
-import { useFresh, useSurge } from "./store";
+import { useFresh, useHookdrill } from "./store";
 
 type Page = { items: Delivery[]; next_cursor: string | null };
 const STATUSES = ["pending", "queued", "delivering", "retrying", "delivered", "dead"] as const;
 
 /** The list for both pages: everything, or only dead letters. */
 export function DeliveriesPage({ dead, selected }: { dead?: boolean; selected?: string }) {
-  const { api, sources, destinations, lab } = useSurge();
+  const { api, sources, destinations, lab } = useHookdrill();
   const [status, setStatus] = useState("");
   const [source, setSource] = useState("");
   const [destination, setDestination] = useState("");
@@ -67,7 +67,7 @@ export function DeliveriesPage({ dead, selected }: { dead?: boolean; selected?: 
       >
         {dead && (
           <p className="hint">
-            Surge has stopped trying to deliver these. Fix the receiver, then replay them: nothing is lost.
+            Hookdrill has stopped trying to deliver these. Fix the receiver, then replay them: nothing is lost.
           </p>
         )}
         <div className="filters">

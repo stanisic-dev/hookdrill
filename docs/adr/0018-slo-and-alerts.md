@@ -2,7 +2,7 @@
 
 **Problem.** "CPU above 80 %" wakes people up although no user notices anything, and stays silent while every tenth webhook is refused.
 
-**Choice.** Two service level objectives, chosen because they describe what a sender and a receiver notice, and because Surge can keep them by itself:
+**Choice.** Two service level objectives, chosen because they describe what a sender and a receiver notice, and because Hookdrill can keep them by itself:
 
 1. **99.9 % of webhooks are stored** (30 days; that allows 43 minutes of total failure). Wrong signatures do not count: they are the sender's mistake.
 2. **For 99 % of deliveries the first try starts within 5 seconds.** Not "is delivered": how long the receiver takes, or whether it is down, is not ours to promise.

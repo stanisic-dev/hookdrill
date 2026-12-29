@@ -19,12 +19,12 @@ spec:
           image: postgres:16-alpine
           args: [-c, max_connections=60]
           env:
-            - { name: POSTGRES_USER, value: surge }
-            - { name: POSTGRES_DB, value: surge }
+            - { name: POSTGRES_USER, value: hookdrill }
+            - { name: POSTGRES_DB, value: hookdrill }
             - { name: PGDATA, value: /data/pg }
-            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: surge, key: postgres-password } } }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: hookdrill, key: postgres-password } } }
           ports: [{ containerPort: 5432 }]
-          readinessProbe: { exec: { command: [pg_isready, -U, surge, -h, 127.0.0.1] }, periodSeconds: 2, timeoutSeconds: 5 }
+          readinessProbe: { exec: { command: [pg_isready, -U, hookdrill, -h, 127.0.0.1] }, periodSeconds: 2, timeoutSeconds: 5 }
           resources: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 1Gi } }
           volumeMounts: [{ name: data, mountPath: /data }]
   volumeClaimTemplates:
@@ -108,9 +108,9 @@ spec:
     spec:
       containers:
         - name: receiver
-          image: surge:k8s-1
+          image: hookdrill:k8s-1
           command: [uvicorn, "app.receiver:from_env", --factory, --host, "0.0.0.0", --port, "9000", --no-access-log]
-          env: [{ name: RECEIVER_SECRET, valueFrom: { secretKeyRef: { name: surge, key: receiver-secret } } }]
+          env: [{ name: RECEIVER_SECRET, valueFrom: { secretKeyRef: { name: hookdrill, key: receiver-secret } } }]
           ports: [{ containerPort: 9000 }]
           readinessProbe: { httpGet: { path: "/effects?prefix=-", port: 9000 }, periodSeconds: 2, timeoutSeconds: 3 }
           resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }

@@ -1,10 +1,10 @@
 # The setup for the browser tests, and an example of how to run more than one API: a load balancer in front of two
 # replicas. A browser talks to one of them and still sees the work of all, because changes go through Redis.
 x-fast: &fast
-  SURGE_LEASE_S: "12" # longer than the longest call here (10 s), and short, so that a take-over does not take 45 s
-  SURGE_REQUEUE_AFTER_S: "15"
-  SURGE_BACKOFF_BASE_S: "1"
-  SURGE_BACKOFF_CAP_S: "4"
+  HOOKDRILL_LEASE_S: "12" # longer than the longest call here (10 s), and short, so that a take-over does not take 45 s
+  HOOKDRILL_REQUEUE_AFTER_S: "15"
+  HOOKDRILL_BACKOFF_BASE_S: "1"
+  HOOKDRILL_BACKOFF_CAP_S: "4"
 services:
   api:
     ports: !reset []
@@ -14,6 +14,6 @@ services:
   lb:
     image: nginx:1.27-alpine
     volumes: ["./ui/e2e/nginx.conf:/etc/nginx/nginx.conf:ro"]
-    ports: ["127.0.0.1:${SURGE_PORT:-8000}:8080"]
+    ports: ["127.0.0.1:${HOOKDRILL_PORT:-8000}:8080"]
     depends_on:
       api: { condition: service_healthy }

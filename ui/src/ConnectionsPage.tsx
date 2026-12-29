@@ -2,14 +2,14 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import type { Destination, Source, SourceKind } from "./api";
 import { Icon } from "./icons";
 import { Confirm, Copy, Dialog, Empty, Loading, Panel, Pill, Problem } from "./parts";
-import { message, useSurge } from "./store";
+import { message, useHookdrill } from "./store";
 
 const KINDS: { id: SourceKind; name: string; secret: string }[] = [
-  { id: "standard", name: "Standard Webhooks", secret: "Leave empty and Surge creates one." },
-  { id: "github", name: "GitHub", secret: "Leave empty and Surge creates one to paste into GitHub." },
+  { id: "standard", name: "Standard Webhooks", secret: "Leave empty and Hookdrill creates one." },
+  { id: "github", name: "GitHub", secret: "Leave empty and Hookdrill creates one to paste into GitHub." },
   { id: "stripe", name: "Stripe", secret: "Copy it from the endpoint page in Stripe (whsec_…)." },
   { id: "shopify", name: "Shopify", secret: "Copy it from the notification settings in Shopify." },
-  { id: "generic", name: "Other (HMAC-SHA256)", secret: "Leave empty and Surge creates one." },
+  { id: "generic", name: "Other (HMAC-SHA256)", secret: "Leave empty and Hookdrill creates one." },
 ];
 const kindName = (k: SourceKind) => KINDS.find((x) => x.id === k)?.name ?? k;
 
@@ -21,7 +21,7 @@ type Open =
   | { what: "secret"; name: string; secret: string; text: ReactNode };
 
 export function ConnectionsPage() {
-  const { api, sources, destinations, lab, error, reload } = useSurge();
+  const { api, sources, destinations, lab, error, reload } = useHookdrill();
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
   const prefix = lab?.receiver?.url.replace(/hook$/, "");
@@ -50,7 +50,7 @@ export function ConnectionsPage() {
           )
         }
       >
-        <p className="hint">Your applications. Surge signs every request and keeps trying until they answer 2xx.</p>
+        <p className="hint">Your applications. Hookdrill signs every request and keeps trying until they answer 2xx.</p>
         {!destinations ? (
           !error && <Loading />
         ) : destinations.length ? (
@@ -121,7 +121,7 @@ export function ConnectionsPage() {
           )
         }
       >
-        <p className="hint">Who sends webhooks to Surge. Each source has its own address and its own secret.</p>
+        <p className="hint">Who sends webhooks to Hookdrill. Each source has its own address and its own secret.</p>
         {!sources ? (
           !error && <Loading />
         ) : sources.length ? (
@@ -198,7 +198,7 @@ export function ConnectionsPage() {
         <Dialog title={`Secret of ${open.name}`} icon="key" close={close}>
           <p>{open.text}</p>
           <Copy text={open.secret} label="secret" />
-          <p className="dim">It is shown only once. Surge stores it encrypted.</p>
+          <p className="dim">It is shown only once. Hookdrill stores it encrypted.</p>
           <footer>
             <button type="button" className="primary" onClick={close}>
               <Icon name="check" />
@@ -273,7 +273,7 @@ function NameField({ value }: { value?: string }) {
 type FormProps = { close: () => void; created: (o: Open | null) => void };
 
 function DestinationForm({ edit, test, close, created }: FormProps & { edit?: Destination; test?: boolean }) {
-  const { api, lab, reload } = useSurge();
+  const { api, lab, reload } = useHookdrill();
   const receiver = test ? lab?.receiver : undefined;
   return (
     <Form
@@ -305,7 +305,7 @@ function DestinationForm({ edit, test, close, created }: FormProps & { edit?: De
                 what: "secret",
                 name: d.name,
                 secret: d.secret,
-                text: "Your application uses this secret to check that a request really comes from Surge.",
+                text: "Your application uses this secret to check that a request really comes from Hookdrill.",
               },
         );
       }}
@@ -332,7 +332,7 @@ function DestinationForm({ edit, test, close, created }: FormProps & { edit?: De
               name="secret"
               autoComplete="off"
               spellCheck={false}
-              placeholder="Leave empty and Surge creates one"
+              placeholder="Leave empty and Hookdrill creates one"
             />
           </label>
         ))}
@@ -353,13 +353,13 @@ function DestinationForm({ edit, test, close, created }: FormProps & { edit?: De
           <input name="max_attempts" type="number" min={1} max={30} required defaultValue={edit?.max_attempts ?? 12} />
         </label>
       </div>
-      {receiver && <p className="hint">Runs next to Surge, records what it did, and can break on purpose.</p>}
+      {receiver && <p className="hint">Runs next to Hookdrill, records what it did, and can break on purpose.</p>}
     </Form>
   );
 }
 
 function SourceForm({ edit, close, created }: FormProps & { edit?: Source }) {
-  const { api, destinations, reload } = useSurge();
+  const { api, destinations, reload } = useHookdrill();
   const [kind, setKind] = useState<SourceKind>(edit?.kind ?? "standard");
   const theirs = kind === "stripe" || kind === "shopify";
   return (
@@ -444,7 +444,7 @@ function SourceForm({ edit, close, created }: FormProps & { edit?: Source }) {
 }
 
 function SendTest({ source, close }: { source: Source; close: () => void }) {
-  const { api } = useSurge();
+  const { api } = useHookdrill();
   return (
     <Form
       title={`Test webhook from ${source.name}`}

@@ -1,15 +1,15 @@
-# Surge on Kubernetes
+# Hookdrill on Kubernetes
 
-There is a [Helm chart](../deploy/helm/surge). **It has run in local clusters only** (k3d and kind, one node), never in a cloud and never in production. To try it you need Docker and about 4 GB of memory:
+There is a [Helm chart](../deploy/helm/hookdrill). **It has run in local clusters only** (k3d and kind, one node), never in a cloud and never in production. To try it you need Docker and about 4 GB of memory:
 
 ```bash
 ./scripts/tools.sh && export PATH="$PWD/.tools:$PATH"   # helm, kubectl, k3d, kind, kubeconform; checksums are verified
-make k8s-up        # a cluster with Postgres, Redis, Redpanda, KEDA and Surge; listens on 127.0.0.1 only
+make k8s-up        # a cluster with Postgres, Redis, Redpanda, KEDA and Hookdrill; listens on 127.0.0.1 only
 make k8s-drills    # break it; one of them: python3 drills/k8s.py spike
 make k8s-down
 ```
 
-In your own cluster, bring your own Postgres and Redis and create a Secret; [values.yaml](../deploy/helm/surge/values.yaml) explains every setting.
+In your own cluster, bring your own Postgres and Redis and create a Secret; [values.yaml](../deploy/helm/hookdrill/values.yaml) explains every setting.
 
 ```
 PASS  smoke                 12 checks     40 s

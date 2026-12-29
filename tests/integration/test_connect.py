@@ -63,7 +63,7 @@ async def test_problems_the_user_can_solve(env: Env, running, capsys):
         (("stripe", "http://localhost:1/x", "s1"), "SECRET="),
         (("gitlab", "http://localhost:1/x", "s2"), "KIND must be one of"),
         (("github", "", "s3"), "URL is missing"),
-        (("github", "http://10.1.2.3/x", "s4"), "SURGE_EGRESS_ALLOW"),
+        (("github", "http://10.1.2.3/x", "s4"), "HOOKDRILL_EGRESS_ALLOW"),
     ]
     for args, expected in cases:
         with pytest.raises(connect.Problem, match=expected):

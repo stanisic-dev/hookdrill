@@ -192,9 +192,9 @@ async def test_unverified_is_not_a_pass(serve, monkeypatch, capsys):
         return report
 
     monkeypatch.setattr(simulator, "simulate", fake)
-    monkeypatch.setenv("SURGE_SIM_SECRET", SECRET)
+    monkeypatch.setenv("HOOKDRILL_SIM_SECRET", SECRET)
     for extra, code in (([], 3), (["--allow-unverified"], 0)):
-        monkeypatch.setattr("sys.argv", ["surge-sim", "--url", base, *extra])
+        monkeypatch.setattr("sys.argv", ["hookdrill-sim", "--url", base, *extra])
         assert await asyncio.to_thread(simulator.main) == code
 
 
@@ -236,7 +236,7 @@ async def test_a_burst_that_is_accepted_slowly_says_so(serve, monkeypatch):
 async def test_a_public_host_must_prove_ownership_before_anything_is_sent(serve, monkeypatch):
     monkeypatch.setattr(simulator, "is_public", lambda address: True)
     monkeypatch.setattr(simulator, "PROVEN", Limits(rate=100, requests=60, parallel=3))
-    host = Host("surge-this-is-not-the-token")
+    host = Host("hookdrill-this-is-not-the-token")
     base = await serve(host)
     with pytest.raises(NotAllowed, match="prove that you control localhost") as e:
         await simulate_all(base, "burst")
@@ -254,7 +254,7 @@ async def test_looking_inside_counts_as_well(serve, monkeypatch):
     """probe_url and control_url are requests to somebody's host like all the others."""
     monkeypatch.setattr(simulator, "is_public", lambda address: True)
     monkeypatch.setattr(simulator, "PROVEN", Limits(rate=100, requests=40, parallel=3))
-    monkeypatch.setenv("SURGE_ENCRYPTION_KEY", KEY)
+    monkeypatch.setenv("HOOKDRILL_ENCRYPTION_KEY", KEY)
     host = Host("")
     base = await serve(host)
     host.token = simulator.challenge_token(KEY, base)
@@ -265,13 +265,13 @@ async def test_looking_inside_counts_as_well(serve, monkeypatch):
 
 async def test_without_a_home_directory_only_local_targets_work(serve, monkeypatch, tmp_path):
     """`make simulate` runs in a container whose user has no home directory."""
-    monkeypatch.delenv("SURGE_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("HOOKDRILL_ENCRYPTION_KEY", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "missing"))
     assert simulator.own_key() == ""
     host = Host()
     base = await serve(host)
     monkeypatch.setattr(simulator, "is_public", lambda address: True)
-    with pytest.raises(NotAllowed, match="SURGE_ENCRYPTION_KEY"):
+    with pytest.raises(NotAllowed, match="HOOKDRILL_ENCRYPTION_KEY"):
         await simulate(f"{base}/hook", SourceKind.generic, SECRET, allow=Allow("localhost"), key="", only=["valid"])
     assert host.paths == []
 
@@ -309,12 +309,12 @@ async def test_command_line(serve, monkeypatch, capsys):
     bad = await serve(Naive("no signature check"))
 
     def cli(*args: str) -> int:
-        monkeypatch.setattr("sys.argv", ["surge-sim", *args])
+        monkeypatch.setattr("sys.argv", ["hookdrill-sim", *args])
         return simulator.main()
 
-    monkeypatch.setenv("SURGE_ENCRYPTION_KEY", KEY)
+    monkeypatch.setenv("HOOKDRILL_ENCRYPTION_KEY", KEY)
     assert await asyncio.to_thread(cli, "--url", f"{base}/hook") == 2  # no secret in the environment
-    monkeypatch.setenv("SURGE_SIM_SECRET", SECRET)
+    monkeypatch.setenv("HOOKDRILL_SIM_SECRET", SECRET)
     assert await asyncio.to_thread(cli, "--url", f"{base}/hook", "--only", "bad_signature") == 0
     assert await asyncio.to_thread(cli, "--url", f"{bad}/hook", "--only", "bad_signature", "--json") == 1
     out = capsys.readouterr().out

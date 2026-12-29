@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Simulation } from "./api";
 import type { IconName } from "./icons";
 import { Action, day, Empty, Loading, Panel, Pill, Problem } from "./parts";
-import { message, useSurge } from "./store";
+import { message, useHookdrill } from "./store";
 
 type Result = { scenario: string; status: "passed" | "failed" | "unverified" | "skipped"; why: string; fix: string };
 type Report = { results: Result[]; requests: number; seconds: number };
@@ -32,7 +32,7 @@ const NAME: Record<string, string> = {
 };
 
 export function CheckPage() {
-  const { api, destinations, lab } = useSurge();
+  const { api, destinations, lab } = useHookdrill();
   const [runs, setRuns] = useState<Simulation[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [shown, setShown] = useState("");

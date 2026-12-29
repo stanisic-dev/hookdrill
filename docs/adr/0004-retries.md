@@ -6,7 +6,7 @@
 All answers except 2xx are retried, 4xx too, because a wrong path or an expired token is usually fixed by the next deploy; `410` stops at once. After the last try the delivery is `dead`: a status in Postgres,
 which the API lists and replays. The due time is in Postgres, so a duplicate message cannot start a retry early.
 
-**Rejected.** *Fixed pauses*: everything returns at the same time. *A separate DLQ store*: a second truth. (There is a Redis stream `surge:dlq`, only as a notification.) *Giving up on 4xx*: most systems do; for webhooks the lost event is worse than some useless requests.
+**Rejected.** *Fixed pauses*: everything returns at the same time. *A separate DLQ store*: a second truth. (There is a Redis stream `hookdrill:dlq`, only as a notification.) *Giving up on 4xx*: most systems do; for webhooks the lost event is worse than some useless requests.
 
 **Cost.** The pause can be close to 0. Useless requests to a receiver that will never accept the event.
 

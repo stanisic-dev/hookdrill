@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}-worker
-  labels: {{- include "surge.labels" . | nindent 4 }}
+  labels: {{- include "hookdrill.labels" . | nindent 4 }}
 spec:
   {{- if not .Values.worker.autoscaling.enabled }}
   replicas: {{ .Values.worker.replicas }} # with autoscaling this line is missing: every `helm upgrade` would reset the number
@@ -10,20 +10,20 @@ spec:
   strategy:
     rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   selector:
-    matchLabels: {{- include "surge.selector" (dict "root" . "component" "worker") | nindent 6 }}
+    matchLabels: {{- include "hookdrill.selector" (dict "root" . "component" "worker") | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "surge.selector" (dict "root" . "component" "worker") | nindent 8 }}
-      annotations: {{- include "surge.podAnnotations" . | nindent 8 }}
+      labels: {{- include "hookdrill.selector" (dict "root" . "component" "worker") | nindent 8 }}
+      annotations: {{- include "hookdrill.podAnnotations" . | nindent 8 }}
     spec:
-      {{- include "surge.podSecurity" . | nindent 6 }}
+      {{- include "hookdrill.podSecurity" . | nindent 6 }}
       # A stopping worker takes no new work and finishes what it has; that takes at most one lease.
-      terminationGracePeriodSeconds: {{ add (int .Values.config.SURGE_LEASE_S) 10 }}
+      terminationGracePeriodSeconds: {{ add (int .Values.config.HOOKDRILL_LEASE_S) 10 }}
       containers:
         - name: worker
-          command: [surge-worker]
-          {{- include "surge.container" . | nindent 10 }}
-          {{- include "surge.backgroundProbes" . | nindent 10 }}
+          command: [hookdrill-worker]
+          {{- include "hookdrill.container" . | nindent 10 }}
+          {{- include "hookdrill.backgroundProbes" . | nindent 10 }}
           resources: {{- toYaml .Values.worker.resources | nindent 12 }}
 {{- if .Values.worker.autoscaling.enabled }}
 ---
@@ -33,7 +33,7 @@ apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
   name: {{ .Release.Name }}-worker
-  labels: {{- include "surge.labels" . | nindent 4 }}
+  labels: {{- include "hookdrill.labels" . | nindent 4 }}
 spec:
   scaleTargetRef: { name: {{ .Release.Name }}-worker }
   minReplicaCount: {{ .Values.worker.autoscaling.min }}
@@ -53,15 +53,15 @@ spec:
       metadata:
         address: {{ .Values.worker.autoscaling.redis.address }}
         databaseIndex: {{ .Values.worker.autoscaling.redis.databaseIndex | quote }}
-        stream: {{ get .Values.config "SURGE_STREAM" | default "surge:work" }}
-        consumerGroup: {{ get .Values.config "SURGE_GROUP" | default "surge-workers" }}
+        stream: {{ get .Values.config "HOOKDRILL_STREAM" | default "hookdrill:work" }}
+        consumerGroup: {{ get .Values.config "HOOKDRILL_GROUP" | default "hookdrill-workers" }}
         lagCount: {{ .Values.worker.autoscaling.waitingPerWorker | quote }}
         activationLagCount: "0"
     - type: redis-streams # taken, not finished
       metadata:
         address: {{ .Values.worker.autoscaling.redis.address }}
         databaseIndex: {{ .Values.worker.autoscaling.redis.databaseIndex | quote }}
-        stream: {{ get .Values.config "SURGE_STREAM" | default "surge:work" }}
-        consumerGroup: {{ get .Values.config "SURGE_GROUP" | default "surge-workers" }}
+        stream: {{ get .Values.config "HOOKDRILL_STREAM" | default "hookdrill:work" }}
+        consumerGroup: {{ get .Values.config "HOOKDRILL_GROUP" | default "hookdrill-workers" }}
         pendingEntriesCount: {{ .Values.worker.autoscaling.inProgressPerWorker | quote }}
 {{- end }}

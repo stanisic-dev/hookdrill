@@ -1,9 +1,9 @@
 """Independent readers of the event bus. Each has its own consumer group, so each gets every event, at its own pace.
 
-    surge-consumer audit                   one row per finished delivery, for "what happened to webhook X?"
-    surge-consumer analytics               sums per minute, source and destination
-    surge-consumer analytics replay        read the topic again from the beginning (changes nothing: see below)
-    surge-consumer analytics replay --rebuild   delete the sums first, for when the counting itself was wrong
+    hookdrill-consumer audit                   one row per finished delivery, for "what happened to webhook X?"
+    hookdrill-consumer analytics               sums per minute, source and destination
+    hookdrill-consumer analytics replay        read the topic again from the beginning (changes nothing: see below)
+    hookdrill-consumer analytics replay --rebuild   delete the sums first, for when the counting itself was wrong
 
     read a group of events -> write the effect to Postgres, commit -> tell the bus how far we are (offset)
 
@@ -250,7 +250,7 @@ async def amain(args: argparse.Namespace) -> None:
     s, p = get_settings(), PROJECTIONS[args.consumer]
     setup_logging(s.log_level)
     if not s.bus_brokers:
-        raise SystemExit("SURGE_BUS_BROKERS is empty: there is no bus to read from")
+        raise SystemExit("HOOKDRILL_BUS_BROKERS is empty: there is no bus to read from")
     pool = await db.open_pool(s.database_url, min_size=1, max_size=2)
     try:
         await db.prepare(pool, s.migrate_on_start)
@@ -271,7 +271,7 @@ async def amain(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    a = argparse.ArgumentParser(prog="surge-consumer", description="Reads finished deliveries from the event bus.")
+    a = argparse.ArgumentParser(prog="hookdrill-consumer", description="Reads finished deliveries from the event bus.")
     a.add_argument("consumer", choices=sorted(PROJECTIONS))
     a.add_argument("command", nargs="?", choices=["run", "replay"], default="run")
     a.add_argument("--rebuild", action="store_true", help="replay only: delete this consumer's tables first")

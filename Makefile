@@ -11,23 +11,23 @@ help:            ## this list
 setup:           ## create .env with random secrets
 	@./scripts/setup.sh
 
-up: setup        ## build and start Surge
+up: setup        ## build and start Hookdrill
 	docker compose up -d --build --wait
 
 demo: up         ## start, then send a signed webhook and follow it to the test receiver
-	docker compose exec -T -e SURGE_PORT api python -m app.demo
+	docker compose exec -T -e HOOKDRILL_PORT api python -m app.demo
 
 connect:         ## connect a sender with YOUR application and test it: make connect KIND=github URL=http://host.docker.internal:3000/webhooks
 	@KIND="$(KIND)" URL="$(URL)" NAME="$(NAME)" docker compose exec -T -e KIND -e URL -e NAME -e SECRET api python -m app.connect
 
-example:         ## an example application (examples/receiver.py) next to Surge, already connected with a GitHub source
+example:         ## an example application (examples/receiver.py) next to Hookdrill, already connected with a GitHub source
 	@./scripts/example.sh
 
 check-receiver:  ## is YOUR application safe against duplicates, bursts, forgeries? make check-receiver KIND=standard URL=… SECRET=… PROBE=…
-	@SURGE_SIM_SECRET="$$SECRET" docker compose exec -T -e SURGE_SIM_SECRET api surge-sim --kind "$(or $(KIND),standard)" --url "$(URL)" $(if $(PROBE),--probe "$(PROBE)")
+	@HOOKDRILL_SIM_SECRET="$$SECRET" docker compose exec -T -e HOOKDRILL_SIM_SECRET api hookdrill-sim --kind "$(or $(KIND),standard)" --url "$(URL)" $(if $(PROBE),--probe "$(PROBE)")
 
 simulate: up      ## attack the test receiver with everything that goes wrong in real life
-	docker compose exec -T receiver sh -c 'SURGE_SIM_SECRET=$$RECEIVER_SECRET surge-sim --url http://localhost:9000/hook --kind standard --probe http://localhost:9000/effects --control http://localhost:9000/fail'
+	docker compose exec -T receiver sh -c 'HOOKDRILL_SIM_SECRET=$$RECEIVER_SECRET hookdrill-sim --url http://localhost:9000/hook --kind standard --probe http://localhost:9000/effects --control http://localhost:9000/fail'
 
 drill-all:       ## break everything on purpose and compare the ids; one drill: make drill-redis_down
 	python3 drills/run.py
@@ -91,7 +91,7 @@ audit:           ## known vulnerabilities in the dependencies
 	pip-audit --disable-pip --require-hashes -r requirements-dev.lock --progress-spinner off --ignore-vuln CVE-2026-137940
 
 image:           ## build the image
-	docker build -t surge:ci .
+	docker build -t hookdrill:ci .
 
 openapi:         ## regenerate openapi.json
 	python -m app.openapi
@@ -100,7 +100,7 @@ alerts:          ## alert rules: valid, and each fires when it should (Docker)
 	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 check rules rules.yml
 	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 test rules rules.test.yml rules.days.test.yml
 
-# The screen (ui/). Needs Node 22; not needed to run Surge, the image builds it.
+# The screen (ui/). Needs Node 22; not needed to run Hookdrill, the image builds it.
 ui-install:
 	cd ui && npm ci --no-audit --no-fund
 
@@ -108,17 +108,17 @@ ui: ui-install   ## screen: style, types, API types up to date, unit tests, buil
 	cd ui && npm run lint && npm test && npm run build && npm audit --audit-level=high
 	cd ui && npm run -s types && git diff --exit-code src/api-types.ts
 
-ui-dev: ui-install ## screen with hot reload on :5173, with the data of a running Surge
+ui-dev: ui-install ## screen with hot reload on :5173, with the data of a running Hookdrill
 	cd ui && npm run dev
 
 # Two API replicas behind nginx. The tests kill one of them, so they get their own project and data.
 E2E_PORT ?= 18080
 E2E_RECEIVER_PORT ?= 19080
-E2E = SURGE_PORT=$(E2E_PORT) RECEIVER_PORT=$(E2E_RECEIVER_PORT) docker compose -p surge-e2e -f docker-compose.yml -f ui/e2e/compose.yml
+E2E = HOOKDRILL_PORT=$(E2E_PORT) RECEIVER_PORT=$(E2E_RECEIVER_PORT) docker compose -p hookdrill-e2e -f docker-compose.yml -f ui/e2e/compose.yml
 e2e: setup ui-install ## screen in a real browser, against the running product
 	cd ui && npx playwright install chromium
 	$(E2E) up -d --build --wait
-	cd ui && SURGE_URL=http://localhost:$(E2E_PORT) SURGE_PROJECT=surge-e2e npm run e2e
+	cd ui && HOOKDRILL_URL=http://localhost:$(E2E_PORT) HOOKDRILL_PROJECT=hookdrill-e2e npm run e2e
 
 e2e-down:
 	$(E2E) down -v
@@ -126,18 +126,18 @@ e2e-down:
 # Kubernetes. Needs helm, kubectl, k3d and kubeconform: ./scripts/tools.sh
 KUBECONFORM = kubeconform -strict -summary -kubernetes-version 1.34.0
 chart:           ## Helm chart: lint, valid for Kubernetes, refuses too many database connections
-	helm lint --strict deploy/helm/surge -f deploy/k8s/values-local.yaml
+	helm lint --strict deploy/helm/hookdrill -f deploy/k8s/values-local.yaml
 	@# The type of KEDA (ScaledObject) is not part of Kubernetes and has no schema here; the drills test it.
-	helm template surge deploy/helm/surge -f deploy/k8s/values-local.yaml | $(KUBECONFORM) -skip ScaledObject
-	helm template surge deploy/helm/surge --set existingSecret=surge | $(KUBECONFORM)
+	helm template hookdrill deploy/helm/hookdrill -f deploy/k8s/values-local.yaml | $(KUBECONFORM) -skip ScaledObject
+	helm template hookdrill deploy/helm/hookdrill --set existingSecret=hookdrill | $(KUBECONFORM)
 	$(KUBECONFORM) deploy/k8s/local.yaml
-	@if helm template surge deploy/helm/surge --set existingSecret=surge,worker.replicas=40 >/dev/null 2>&1; \
+	@if helm template hookdrill deploy/helm/hookdrill --set existingSecret=hookdrill,worker.replicas=40 >/dev/null 2>&1; \
 	  then echo "40 workers need more connections than there are, but the chart accepted it"; exit 1; fi
 
 terraform:       ## GKE files: format and types only; nothing is created and no account is needed
 	cd deploy/terraform/gke && terraform fmt -check -diff && terraform init -backend=false -input=false && terraform validate
 
-k8s-up:          ## a Kubernetes cluster on this machine (k3d) with Surge in it, for trying things out
+k8s-up:          ## a Kubernetes cluster on this machine (k3d) with Hookdrill in it, for trying things out
 	python3 drills/k8s.py up
 
 k8s-down:        ## delete that cluster

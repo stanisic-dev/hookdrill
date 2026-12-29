@@ -2,30 +2,30 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}-api
-  labels: {{- include "surge.labels" . | nindent 4 }}
+  labels: {{- include "hookdrill.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.api.replicas }}
   strategy:
     rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # first a new one that works, then one old one less
   selector:
-    matchLabels: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 6 }}
+    matchLabels: {{- include "hookdrill.selector" (dict "root" . "component" "api") | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 8 }}
-      annotations: {{- include "surge.podAnnotations" . | nindent 8 }}
+      labels: {{- include "hookdrill.selector" (dict "root" . "component" "api") | nindent 8 }}
+      annotations: {{- include "hookdrill.podAnnotations" . | nindent 8 }}
     spec:
-      {{- include "surge.podSecurity" . | nindent 6 }}
+      {{- include "hookdrill.podSecurity" . | nindent 6 }}
       topologySpreadConstraints: # on different nodes if there are several
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
-            matchLabels: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 14 }}
+            matchLabels: {{- include "hookdrill.selector" (dict "root" . "component" "api") | nindent 14 }}
       terminationGracePeriodSeconds: 40 # 5 s waiting + at most 25 s for open requests + closing
       containers:
         - name: api
-          {{- include "surge.container" . | nindent 10 }}
-            - name: SURGE_BOOTSTRAP_API_KEY
+          {{- include "hookdrill.container" . | nindent 10 }}
+            - name: HOOKDRILL_BOOTSTRAP_API_KEY
               valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: bootstrap-api-key } }
           args: [uvicorn, "app.api:create_app", --factory, --host, "0.0.0.0", --port, "8000", --no-access-log,
                  --timeout-keep-alive, "75", --timeout-graceful-shutdown, "25",
@@ -55,10 +55,10 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ .Release.Name }}-api
-  labels: {{- include "surge.labels" . | nindent 4 }}
+  labels: {{- include "hookdrill.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.api.service.type }}
-  selector: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 4 }}
+  selector: {{- include "hookdrill.selector" (dict "root" . "component" "api") | nindent 4 }}
   ports:
     - name: http
       port: {{ .Values.api.service.port }}

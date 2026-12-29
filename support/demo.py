@@ -1,4 +1,4 @@
-"""make support: a ticket goes through Surge to the agent, a person approves the reply. Exit code 1 if not."""
+"""make support: a ticket goes through Hookdrill to the agent, a person approves the reply. Exit code 1 if not."""
 
 from __future__ import annotations
 
@@ -13,13 +13,13 @@ import httpx
 
 from app.signatures import sign_generic
 
-SURGE = os.environ.get("DEMO_API", "http://api:8000")
+HOOKDRILL = os.environ.get("DEMO_API", "http://api:8000")
 SUPPORT = os.environ.get("DEMO_SUPPORT", "http://support:9200")
 
 
 def main() -> int:
-    surge = httpx.Client(
-        base_url=SURGE, headers={"authorization": f"Bearer {os.environ['SURGE_BOOTSTRAP_API_KEY']}"}, timeout=10
+    hookdrill = httpx.Client(
+        base_url=HOOKDRILL, headers={"authorization": f"Bearer {os.environ['HOOKDRILL_BOOTSTRAP_API_KEY']}"}, timeout=10
     )
     person = httpx.Client(
         base_url=SUPPORT, headers={"authorization": f"Bearer {os.environ['SUPPORT_API_KEY']}"}, timeout=10
@@ -30,14 +30,14 @@ def main() -> int:
         r.raise_for_status()
         return r.json() if r.content else None
 
-    dest = next((d for d in call(surge, "GET", "/v1/destinations") if d["name"] == "support"), None) or call(
-        *(surge, "POST", "/v1/destinations"),
+    dest = next((d for d in call(hookdrill, "GET", "/v1/destinations") if d["name"] == "support"), None) or call(
+        *(hookdrill, "POST", "/v1/destinations"),
         json={"name": "support", "url": "http://support:9200/hook", "secret": os.environ["RECEIVER_SECRET"]},
     )
     source = {"name": f"shop-{secrets.token_hex(3)}", "kind": "generic", "destination_ids": [dest["id"]]}
-    src = call(surge, "POST", "/v1/sources", json=source)
+    src = call(hookdrill, "POST", "/v1/sources", json=source)
 
-    print("1. The shop sends a ticket as a signed webhook to Surge")
+    print("1. The shop sends a ticket as a signed webhook to Hookdrill")
     ticket = {
         "subject": "Delivery time",
         "body": "How long does standard delivery take? It is about my order NP-20101.",
@@ -46,7 +46,7 @@ def main() -> int:
     body = json.dumps({"id": secrets.token_hex(6), "type": "ticket.created", "data": ticket}).encode()
     now = int(time.time())
     headers = {"x-timestamp": str(now), "x-signature": sign_generic(src["secret"], now, body)}
-    r = httpx.post(f"{SURGE}{src['webhook_path']}", content=body, headers=headers, timeout=10)
+    r = httpx.post(f"{HOOKDRILL}{src['webhook_path']}", content=body, headers=headers, timeout=10)
     print(f"   HTTP {r.status_code}")
     r.raise_for_status()
     id_ = f"evt_{r.json()['id'].replace('-', '')}"
@@ -59,7 +59,7 @@ def main() -> int:
             time.sleep(0.2)
         raise RuntimeError(f"the ticket did not become {' or '.join(wanted)} within a minute")
 
-    print("2. Surge delivers it to the support service, and the agent works on it")
+    print("2. Hookdrill delivers it to the support service, and the agent works on it")
     t = until("waiting", "escalated")
     for e in t["looked_up"]:
         print(f"   {json.dumps(e['call'], ensure_ascii=False)[:110]}  ->  {len(e['result'])} characters")
@@ -76,7 +76,7 @@ def main() -> int:
     ok = done["sent"] == t["proposal"]["text"]
     print(f"   {'PASS' if ok else 'FAIL'}  exactly this reply was sent")
     print(f"   {done['steps']} model calls, ${done['cost_usd']:.4f}")
-    call(surge, "DELETE", f"/v1/sources/{src['id']}")
+    call(hookdrill, "DELETE", f"/v1/sources/{src['id']}")
     return 0 if ok else 1
 
 

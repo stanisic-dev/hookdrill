@@ -1,28 +1,28 @@
-# make up          Surge on http://localhost:8000 (screen: /, API docs: /docs), test receiver on :9000
+# make up          Hookdrill on http://localhost:8000 (screen: /, API docs: /docs), test receiver on :9000
 # make bus         the same plus the event bus (Redpanda), the relay and two consumers
 # make monitoring  the same plus Grafana :3000, Prometheus :9090, Jaeger :16686
 # make support     the same plus the support example: an agent that prepares replies to tickets, on :9200
 # make connect     connect GitHub, Stripe, ... with your application and test it
 # Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
-name: surge # so the network is always surge_default, whatever this folder is called
+name: hookdrill # so the network is always hookdrill_default, whatever this folder is called
 
 x-app-env: &app-env
-  SURGE_DATABASE_URL: postgresql://surge:surge@postgres:5432/surge
-  SURGE_REDIS_URL: redis://redis:6379/0
-  SURGE_ENCRYPTION_KEY: ${SURGE_ENCRYPTION_KEY:?run "make setup" first, it creates .env}
+  HOOKDRILL_DATABASE_URL: postgresql://hookdrill:hookdrill@postgres:5432/hookdrill
+  HOOKDRILL_REDIS_URL: redis://redis:6379/0
+  HOOKDRILL_ENCRYPTION_KEY: ${HOOKDRILL_ENCRYPTION_KEY:?run "make setup" first, it creates .env}
   # Private hosts that destinations may use: the test receiver, and applications running on your
-  # own machine: directly (host.docker.internal), or as a container with the name my-app in the network surge_default.
-  SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,support,surge-example,my-app,host.docker.internal}
-  SURGE_BACKOFF_BASE_S: ${SURGE_BACKOFF_BASE_S:-5}
-  SURGE_BACKOFF_CAP_S: ${SURGE_BACKOFF_CAP_S:-3600}
-  SURGE_BUS_BROKERS: ${SURGE_BUS_BROKERS:-} # `make bus` writes it into .env
-  SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
-  SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-5-5}
-  SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
+  # own machine: directly (host.docker.internal), or as a container with the name my-app in the network hookdrill_default.
+  HOOKDRILL_EGRESS_ALLOW: ${HOOKDRILL_EGRESS_ALLOW:-receiver,support,hookdrill-example,my-app,host.docker.internal}
+  HOOKDRILL_BACKOFF_BASE_S: ${HOOKDRILL_BACKOFF_BASE_S:-5}
+  HOOKDRILL_BACKOFF_CAP_S: ${HOOKDRILL_BACKOFF_CAP_S:-3600}
+  HOOKDRILL_BUS_BROKERS: ${HOOKDRILL_BUS_BROKERS:-} # `make bus` writes it into .env
+  HOOKDRILL_LLM_PROVIDER: ${HOOKDRILL_LLM_PROVIDER:-mock}
+  HOOKDRILL_LLM_MODEL: ${HOOKDRILL_LLM_MODEL:-claude-haiku-5-5}
+  HOOKDRILL_LLM_API_KEY: ${HOOKDRILL_LLM_API_KEY:-}
   # "Break something" on the Live page: faults for the test receiver, and one that kills a worker. Set to false
   # as soon as real webhooks go through this installation.
-  SURGE_LAB: ${SURGE_LAB:-true}
-  SURGE_LAB_RECEIVER_SECRET: ${RECEIVER_SECRET:-}
+  HOOKDRILL_LAB: ${HOOKDRILL_LAB:-true}
+  HOOKDRILL_LAB_RECEIVER_SECRET: ${RECEIVER_SECRET:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   OTEL_TRACES_SAMPLER: parentbased_traceidratio
   OTEL_TRACES_SAMPLER_ARG: "0.1"
@@ -31,10 +31,10 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped # everything comes back by itself after a crash or a reboot; `make down` really stops it
-    environment: { POSTGRES_USER: surge, POSTGRES_PASSWORD: surge, POSTGRES_DB: surge }
+    environment: { POSTGRES_USER: hookdrill, POSTGRES_PASSWORD: hookdrill, POSTGRES_DB: hookdrill }
     command: ["postgres", "-c", "max_connections=200"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U surge -h 127.0.0.1"], interval: 2s, timeout: 3s, retries: 30 }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U hookdrill -h 127.0.0.1"], interval: 2s, timeout: 3s, retries: 30 }
 
   redis:
     image: redis:7-alpine
@@ -45,14 +45,14 @@ services:
 
   api:
     build: .
-    image: surge:local
+    image: hookdrill:local
     restart: unless-stopped
     environment:
       <<: *app-env
-      SURGE_BOOTSTRAP_API_KEY: ${SURGE_BOOTSTRAP_API_KEY:-}
-      SURGE_MAX_BACKLOG: ${SURGE_MAX_BACKLOG:-10000}
+      HOOKDRILL_BOOTSTRAP_API_KEY: ${HOOKDRILL_BOOTSTRAP_API_KEY:-}
+      HOOKDRILL_MAX_BACKLOG: ${HOOKDRILL_MAX_BACKLOG:-10000}
       RECEIVER_SECRET: ${RECEIVER_SECRET:-} # only read by app/demo.py
-    ports: ["127.0.0.1:${SURGE_PORT:-8000}:8000"]
+    ports: ["127.0.0.1:${HOOKDRILL_PORT:-8000}:8000"]
     extra_hosts: ["host.docker.internal:host-gateway"] # the receiver check runs here, the worker needs it for deliveries
     depends_on:
       postgres: { condition: service_healthy }
@@ -63,12 +63,12 @@ services:
       retries: 20
 
   worker:
-    image: surge:local
-    command: ["surge-worker"]
+    image: hookdrill:local
+    command: ["hookdrill-worker"]
     environment: *app-env
     extra_hosts: ["host.docker.internal:host-gateway"]
     restart: unless-stopped # a worker that dies comes back; its deliveries are taken over by the others meanwhile
-    stop_grace_period: 50s # longer than SURGE_LEASE_S, so running deliveries can finish
+    stop_grace_period: 50s # longer than HOOKDRILL_LEASE_S, so running deliveries can finish
     depends_on:
       api: { condition: service_healthy }
     deploy:
@@ -76,7 +76,7 @@ services:
 
   # Stands in for your application; see app/receiver.py.
   receiver:
-    image: surge:local
+    image: hookdrill:local
     restart: unless-stopped
     command: ["uvicorn", "app.receiver:from_env", "--factory", "--host", "0.0.0.0", "--port", "9000", "--no-access-log"]
     environment: { RECEIVER_SECRET: "${RECEIVER_SECRET:?run make setup first}" }
@@ -108,30 +108,30 @@ services:
 
   relay: # outbox table -> bus
     profiles: [bus]
-    image: surge:local
-    command: ["surge-relay"]
+    image: hookdrill:local
+    command: ["hookdrill-relay"]
     environment: *app-env
     restart: unless-stopped
     depends_on: { api: { condition: service_healthy } } # not on redpanda: it has to live without it
 
   audit: # bus -> audit_log
     profiles: [bus]
-    image: surge:local
-    command: ["surge-consumer", "audit"]
+    image: hookdrill:local
+    command: ["hookdrill-consumer", "audit"]
     environment: *app-env
     restart: unless-stopped
     depends_on: { api: { condition: service_healthy } }
 
   analytics: # bus -> analytics_minutes
     profiles: [bus]
-    image: surge:local
-    command: ["surge-consumer", "analytics"]
+    image: hookdrill:local
+    command: ["hookdrill-consumer", "analytics"]
     environment: *app-env
     restart: unless-stopped
     depends_on: { api: { condition: service_healthy } }
 
-  # The support example (support/): gets tickets from Surge, prepares replies, waits for a person.
-  support-db: # has its own database: it is another application, not a part of Surge
+  # The support example (support/): gets tickets from Hookdrill, prepares replies, waits for a person.
+  support-db: # has its own database: it is another application, not a part of Hookdrill
     profiles: [support]
     image: pgvector/pgvector:pg16
     environment: { POSTGRES_USER: support, POSTGRES_PASSWORD: support, POSTGRES_DB: support }
@@ -141,15 +141,15 @@ services:
   support:
     profiles: [support]
     build: { context: ., target: support }
-    image: surge-support:local
+    image: hookdrill-support:local
     environment:
       SUPPORT_DATABASE_URL: postgresql://support:support@support-db:5432/support
       SUPPORT_API_KEY: ${SUPPORT_API_KEY:-} # `make support` writes a random one into .env
       RECEIVER_SECRET: ${RECEIVER_SECRET:-}
-      SURGE_BOOTSTRAP_API_KEY: ${SURGE_BOOTSTRAP_API_KEY:-} # only read by support/demo.py
-      SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
-      SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-5-5}
-      SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
+      HOOKDRILL_BOOTSTRAP_API_KEY: ${HOOKDRILL_BOOTSTRAP_API_KEY:-} # only read by support/demo.py
+      HOOKDRILL_LLM_PROVIDER: ${HOOKDRILL_LLM_PROVIDER:-mock}
+      HOOKDRILL_LLM_MODEL: ${HOOKDRILL_LLM_MODEL:-claude-haiku-5-5}
+      HOOKDRILL_LLM_API_KEY: ${HOOKDRILL_LLM_API_KEY:-}
     ports: ["127.0.0.1:${SUPPORT_PORT:-9200}:9200"]
     restart: unless-stopped
     depends_on: { support-db: { condition: service_healthy } }

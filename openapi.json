@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Surge",
+    "title": "Hookdrill",
     "description": "Self-hosted webhook gateway: receives signed webhooks, stores them, forwards them with retries,\nand shows and replays every delivery.\n\n**Errors** are `application/problem+json` with a stable `code`. **Lists** return `items` and `next_cursor`; pass it\nback as `cursor`. **Rate limit**: per API key; a `429` has `Retry-After`. Delivery is **at-least-once**: a\ndestination can receive the same `webhook-id` more than once and must ignore repeats.",
     "version": "0.2.0"
   },
@@ -2143,7 +2143,7 @@
           "simulations"
         ],
         "summary": "Challenge",
-        "description": "What a host must serve to prove that you control it. Not needed for hosts in SURGE_EGRESS_ALLOW.",
+        "description": "What a host must serve to prove that you control it. Not needed for hosts in HOOKDRILL_EGRESS_ALLOW.",
         "operationId": "challenge_v1_simulations_challenge_post",
         "requestBody": {
           "content": {
@@ -3509,7 +3509,7 @@
               }
             ],
             "title": "Secret",
-            "description": "Signs outgoing requests ('whsec_' + base64). Created by Surge if left out."
+            "description": "Signs outgoing requests ('whsec_' + base64). Created by Hookdrill if left out."
           },
           "timeout_s": {
             "type": "number",
@@ -4100,7 +4100,7 @@
           "bus": {
             "type": "boolean",
             "title": "Bus",
-            "description": "false: the event bus is off (SURGE_BUS_BROKERS), so nothing new is counted"
+            "description": "false: the event bus is off (HOOKDRILL_BUS_BROKERS), so nothing new is counted"
           },
           "items": {
             "items": {
@@ -4528,7 +4528,7 @@
               }
             ],
             "title": "Secret",
-            "description": "The provider's signing secret. Stripe and Shopify give you one. For the other kinds leave it out and Surge creates one."
+            "description": "The provider's signing secret. Stripe and Shopify give you one. For the other kinds leave it out and Hookdrill creates one."
           },
           "destination_ids": {
             "items": {
@@ -4697,7 +4697,7 @@
             "type": "object",
             "title": "Data",
             "default": {
-              "message": "Hello from Surge"
+              "message": "Hello from Hookdrill"
             }
           }
         },
@@ -4753,7 +4753,7 @@
     "securitySchemes": {
       "HTTPBearer": {
         "type": "http",
-        "description": "API key: `Authorization: Bearer srg_...`",
+        "description": "API key: `Authorization: Bearer hkd_...`",
         "scheme": "bearer"
       }
     }

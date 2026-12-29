@@ -1,4 +1,4 @@
-Starting Surge in a k3d cluster ...
+Starting Hookdrill in a k3d cluster ...
        0s  image built
       22s  k3d cluster created
       76s  Kubernetes v1.35.5+k3s1 has the image
@@ -103,7 +103,7 @@ PASS rolling_update
 PASS bad_update
 
 == pod_killed: Delete a worker and an API pod without any warning, while they are working.
-    19.9s  killed surge-worker-95f845668-nm9m4 and surge-api-8585b46bd7-g2qmg (deleted by force)
+    19.9s  killed hookdrill-worker-95f845668-nm9m4 and hookdrill-api-8585b46bd7-g2qmg (deleted by force)
     41.5s  Kubernetes has started replacements
    ok     every accepted id is stored (243 accepted)
    ok     every refused id is really not stored (0 refused)

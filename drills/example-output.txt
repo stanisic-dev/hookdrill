@@ -1,5 +1,5 @@
 python3 drills/run.py
-Starting an empty Surge ...
+Starting an empty Hookdrill ...
 
 == worker_killed: SIGKILL for one of two workers while it is delivering.
      7.3s  killed one worker (SIGKILL), 55 deliveries are half done

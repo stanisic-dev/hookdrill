@@ -1,6 +1,6 @@
 """Is a cache worth it? Measures both kinds against a real model, Postgres and Redis.
 
-    SUPPORT_DATABASE_URL=... SURGE_REDIS_URL=... python -m support.evals.cache [exact] [hits] [meaning]
+    SUPPORT_DATABASE_URL=... HOOKDRILL_REDIS_URL=... python -m support.evals.cache [exact] [hits] [meaning]
 
 1. Exact: the same question again. What does a hit save, what does a miss cost, does a changed article empty it?
 2. By meaning ("semantic cache"): a similar question gets the stored answer. How often would that be the wrong one?"""
@@ -51,7 +51,7 @@ Q = "How many days do I have to return something?"
 
 async def exact(model_name: str = "claude-haiku-5-5") -> None:
     pool = await open_pool(os.environ["SUPPORT_DATABASE_URL"], 1, 4)
-    redis = Redis.from_url(os.environ["SURGE_REDIS_URL"])
+    redis = Redis.from_url(os.environ["HOOKDRILL_REDIS_URL"])
     emb, model, articles = kb.Embedder(), ClaudeCli(model_name), kb.read_articles()
     await kb.sync(pool, emb, articles)
     await redis.delete(cache_key(Q, await kb.version(pool), model.model))
@@ -81,7 +81,7 @@ async def exact(model_name: str = "claude-haiku-5-5") -> None:
 async def hits(model_name: str = "claude-haiku-5-5") -> None:
     """Only the time of a hit; run it next to the databases, after `exact` has filled the cache."""
     pool = await open_pool(os.environ["SUPPORT_DATABASE_URL"], 1, 4)
-    redis = Redis.from_url(os.environ["SURGE_REDIS_URL"])
+    redis = Redis.from_url(os.environ["HOOKDRILL_REDIS_URL"])
     emb, model, times = kb.Embedder(), ClaudeCli(model_name), []
     for _ in range(500):
         t0 = time.perf_counter()

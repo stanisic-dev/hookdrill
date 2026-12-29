@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
 
 // The key that `make setup` wrote. In this process only, never in a report.
-if (!process.env.SURGE_KEY && existsSync("../.env"))
-  process.env.SURGE_KEY = /^SURGE_BOOTSTRAP_API_KEY=(.+)$/m.exec(readFileSync("../.env", "utf8"))?.[1];
+if (!process.env.HOOKDRILL_KEY && existsSync("../.env"))
+  process.env.HOOKDRILL_KEY = /^HOOKDRILL_BOOTSTRAP_API_KEY=(.+)$/m.exec(readFileSync("../.env", "utf8"))?.[1];
 
 export default defineConfig({
   testDir: "e2e",
@@ -15,7 +15,7 @@ export default defineConfig({
   retries: 0, // a test that passes the second time has found something
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: process.env.SURGE_URL ?? "http://localhost:8000",
+    baseURL: process.env.HOOKDRILL_URL ?? "http://localhost:8000",
     viewport: { width: 1440, height: 900 },
     screenshot: "only-on-failure",
     // No trace files: they would contain the API key.

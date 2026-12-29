@@ -3,7 +3,7 @@
 29 December 2026, Claude Code 2.1.358 with Claude Haiku 5.5, against `make support` on a test server. One session, not a measurement of how often it goes well. The receiver was told to answer 410, so that a delivery ends as "dead". Tool calls and results are shortened, ids too.
 
 ```
-YOU     Some of my webhooks do not arrive. Find out why with the surge tools. If sending again could help,
+YOU     Some of my webhooks do not arrive. Find out why with the hookdrill tools. If sending again could help,
         prepare it, but ask me before anything is sent.
 CALL    list_failed_deliveries {"limit": 100}
         -> groups: [{"destination": "demo-receiver", "error": "HTTP 410", "count": 1}]

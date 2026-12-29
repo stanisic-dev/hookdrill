@@ -41,7 +41,7 @@ The safe setting is slower: in the same number of rounds, about a quarter of the
 ## What we changed
 
 * `--unsafe-bypass-fsync=false` and `write_caching_default=false` in the Compose file and in the Kubernetes example, with a comment that says why.
-* The crash test is in the repository. It needs no Surge, so it also works for another bus.
+* The crash test is in the repository. It needs no Hookdrill, so it also works for another bus.
 * [ADR 21](adr/0021-outbox.md) says that an outbox is only as good as the confirmation it waits for, and what to check on a bus that somebody else runs.
 
 ## What went well, and what was luck

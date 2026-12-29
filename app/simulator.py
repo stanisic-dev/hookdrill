@@ -1,7 +1,7 @@
 """Does YOUR webhook receiver survive what really happens? Sends signed webhooks the way providers do on a bad day
 and explains what went wrong.
 
-    surge-sim --url http://localhost:3000/webhooks --kind github          (secret in SURGE_SIM_SECRET)
+    hookdrill-sim --url http://localhost:3000/webhooks --kind github          (secret in HOOKDRILL_SIM_SECRET)
 
 This is a test tool, not a load cannon:
 - an address on this machine or in a network the operator allowed can be tested at once;
@@ -41,7 +41,7 @@ from urllib.parse import quote, urlsplit
 from .egress import Allow, BlockedDestination, NoConnection, Sender, check_url, is_public
 from .signatures import SourceKind, sign_generic, sign_standard, standard_key
 
-CHALLENGE_PATH = "/.well-known/surge-challenge"
+CHALLENGE_PATH = "/.well-known/hookdrill-challenge"
 MAX_SECONDS = 300
 
 
@@ -68,7 +68,7 @@ def origin(url: str) -> str:
 
 def challenge_token(key: str, url: str) -> str:
     """The token depends on the host and on a private key, so it cannot be guessed and needs no storage."""
-    return "surge-" + hmac.new(key.encode(), f"challenge:{origin(url)}".encode(), hashlib.sha256).hexdigest()[:40]
+    return "hookdrill-" + hmac.new(key.encode(), f"challenge:{origin(url)}".encode(), hashlib.sha256).hexdigest()[:40]
 
 
 async def permitted(sender: Sender, url: str, key: str) -> Limits:
@@ -82,7 +82,7 @@ async def permitted(sender: Sender, url: str, key: str) -> Limits:
     if all(not is_public(a["host"]) for a in found):
         return LOCAL
     if not key:
-        raise NotAllowed("a public host needs a private key for the proof of ownership: set SURGE_ENCRYPTION_KEY")
+        raise NotAllowed("a public host needs a private key for the proof of ownership: set HOOKDRILL_ENCRYPTION_KEY")
     token, where = challenge_token(key, url), origin(url) + CHALLENGE_PATH
     try:
         res = await sender.request("GET", where, {}, None, 10)
@@ -110,7 +110,7 @@ class Event:
 def sign(kind: SourceKind, secret: str, id_: str, type_: str, body: bytes, at: int | None = None) -> dict[str, str]:
     """The headers a real provider would send."""
     ts, key = int(time.time()) if at is None else at, secret.encode()
-    h = {"content-type": "application/json", "user-agent": "surge-simulator"}
+    h = {"content-type": "application/json", "user-agent": "hookdrill-simulator"}
     if kind is SourceKind.github:
         mac = hmac.new(key, body, hashlib.sha256).hexdigest()
         return h | {"x-hub-signature-256": f"sha256={mac}", "x-github-delivery": id_, "x-github-event": type_}
@@ -697,10 +697,10 @@ async def simulate(
 
 # ------------------------------------------------------------------ command line
 def own_key() -> str:
-    """The private key behind the ownership token. Without a Surge installation it is created once per user."""
-    if key := os.environ.get("SURGE_ENCRYPTION_KEY"):
+    """The private key behind the ownership token. Without a Hookdrill installation it is created once per user."""
+    if key := os.environ.get("HOOKDRILL_ENCRYPTION_KEY"):
         return key
-    path = pathlib.Path.home() / ".surge-simulator-key"
+    path = pathlib.Path.home() / ".hookdrill-simulator-key"
     try:
         if not path.exists():
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -712,10 +712,12 @@ def own_key() -> str:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(prog="surge-sim", description="Tests whether a webhook receiver survives a bad day.")
+    p = argparse.ArgumentParser(
+        prog="hookdrill-sim", description="Tests whether a webhook receiver survives a bad day."
+    )
     p.add_argument("--url", required=True, help="your webhook endpoint")
     p.add_argument("--kind", choices=[k.value for k in SourceKind], default="generic", help="how requests are signed")
-    p.add_argument("--secret-env", default="SURGE_SIM_SECRET", help="environment variable that holds the secret")
+    p.add_argument("--secret-env", default="HOOKDRILL_SIM_SECRET", help="environment variable that holds the secret")
     p.add_argument("--probe", dest="probe_url", help="GET endpoint that tells how often the work was done")
     p.add_argument("--control", dest="control_url", help="POST endpoint that breaks the receiver on purpose")
     p.add_argument("--only", nargs="*", default=[], choices=SCENARIOS, metavar="SCENARIO", help=", ".join(SCENARIOS))
@@ -732,7 +734,7 @@ def main() -> int:
     if not secret:
         print(f"set the environment variable {a.secret_env} to the webhook secret", file=sys.stderr)
         return 2
-    allow = Allow("localhost,127.0.0.0/8,::1/128," + os.environ.get("SURGE_EGRESS_ALLOW", ""))
+    allow = Allow("localhost,127.0.0.0/8,::1/128," + os.environ.get("HOOKDRILL_EGRESS_ALLOW", ""))
     options = {k: getattr(a, k) for k in ("probe_url", "control_url", "rate", "count", "timeout_s", "settle_s")}
     try:
         report = asyncio.run(

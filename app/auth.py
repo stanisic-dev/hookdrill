@@ -1,6 +1,6 @@
 """API keys, permissions and the rate limit for the REST API.
 
-A key is "srg_" + 32 random bytes. Only its SHA-256 is stored. A slow password hash (bcrypt, argon2) would add
+A key is "hkd_" + 32 random bytes. Only its SHA-256 is stored. A slow password hash (bcrypt, argon2) would add
 nothing: those exist to slow down guessing of short human passwords, and 256 random bits cannot be guessed."""
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ class Caller:
 
 
 def new_key() -> str:
-    return "srg_" + secrets.token_urlsafe(32)
+    return "hkd_" + secrets.token_urlsafe(32)
 
 
 def key_hash(key: str) -> bytes:
@@ -95,7 +95,7 @@ async def find_key(pool: Pool, key: str) -> Caller | None:
     return Caller(str(row["id"]), frozenset(row["scopes"])) if row else None
 
 
-bearer = HTTPBearer(auto_error=False, description="API key: `Authorization: Bearer srg_...`")
+bearer = HTTPBearer(auto_error=False, description="API key: `Authorization: Bearer hkd_...`")
 
 
 def require(scope: Scope) -> Callable[..., Awaitable[Caller]]:
@@ -111,7 +111,7 @@ def require(scope: Scope) -> Callable[..., Awaitable[Caller]]:
         s = st.settings
         try:
             ok, left, wait = await take_token(
-                st.redis, f"surge:rl:{caller.key_id}", s.rate_limit_per_s, s.rate_limit_burst
+                st.redis, f"hookdrill:rl:{caller.key_id}", s.rate_limit_per_s, s.rate_limit_burst
             )
         except (RedisError, OSError) as e:
             # Fail open: while Redis is down, looking at deliveries matters more than an exact limit.

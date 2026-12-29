@@ -2,78 +2,78 @@
 rule_files: [rules.yml]
 evaluation_interval: 1m
 # Alerts read what the first group has just calculated. Without a fixed order the numbers change from run to run.
-group_eval_order: [surge-slo, surge-slo-alerts, surge-parts]
+group_eval_order: [hookdrill-slo, hookdrill-slo-alerts, hookdrill-parts]
 tests:
   - name: 5 % of the webhooks are refused
     interval: 1m
     input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+95x120" }
-      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0+5x120" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="accepted"}', values: "0+95x120" }
+      - { series: 'hookdrill_webhooks_total{source="-",outcome="error"}', values: "0+5x120" }
     alert_rule_test:
       - eval_time: 90m
-        alertname: SurgeRefusesWebhooksFast
+        alertname: HookdrillRefusesWebhooksFast
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "Webhooks are not accepted 5% of the time"
-              runbook: docs/runbook.md#surgerefuseswebhooksfast
+              runbook: docs/runbook.md#hookdrillrefuseswebhooksfast
 
   - name: the same failure, but over for 35 minutes. Nobody is woken up for the past
     interval: 1m
     input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+95x60 5800+100x50" }
-      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0+5x60 300+0x50" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="accepted"}', values: "0+95x60 5800+100x50" }
+      - { series: 'hookdrill_webhooks_total{source="-",outcome="error"}', values: "0+5x60 300+0x50" }
     alert_rule_test:
-      - { eval_time: 50m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 5% of the time", runbook: docs/runbook.md#surgerefuseswebhooksfast } }] }
-      - { eval_time: 96m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
+      - { eval_time: 50m, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 5% of the time", runbook: docs/runbook.md#hookdrillrefuseswebhooksfast } }] }
+      - { eval_time: 96m, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [] }
 
   # The fast alerts have two halves, joined by "or". Each half needs a case that only it can catch.
   - name: only the short windows see it. Six good hours, then every tenth one fails for 15 minutes
     interval: 1m
     input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+100x360 36000+90x30" }
-      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0x360 0+10x30" }
-      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+100x360 36000+70x30" }
-      - { series: "surge_first_try_seconds_count", values: "0+100x391" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="accepted"}', values: "0+100x360 36000+90x30" }
+      - { series: 'hookdrill_webhooks_total{source="-",outcome="error"}', values: "0x360 0+10x30" }
+      - { series: 'hookdrill_first_try_seconds_bucket{le="5.0"}', values: "0+100x360 36000+70x30" }
+      - { series: "hookdrill_first_try_seconds_count", values: "0+100x391" }
     alert_rule_test:
-      - { eval_time: 6h, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
-      - { eval_time: 375m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 2.373% of the time", runbook: docs/runbook.md#surgerefuseswebhooksfast } }] }
-      - { eval_time: 6h, alertname: SurgeDeliversLateFast, exp_alerts: [] }
-      - { eval_time: 395m, alertname: SurgeDeliversLateFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The first try starts too late 17.86% of the time", runbook: docs/runbook.md#surgedeliverslatefast } }] }
+      - { eval_time: 6h, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [] }
+      - { eval_time: 375m, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 2.373% of the time", runbook: docs/runbook.md#hookdrillrefuseswebhooksfast } }] }
+      - { eval_time: 6h, alertname: HookdrillDeliversLateFast, exp_alerts: [] }
+      - { eval_time: 395m, alertname: HookdrillDeliversLateFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The first try starts too late 17.86% of the time", runbook: docs/runbook.md#hookdrilldeliverslatefast } }] }
 
   - name: only the long windows see it. 1 % is refused and 10 % start late, for more than six hours
     interval: 1m
     input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+99x400" }
-      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0+1x400" }
-      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+90x400" }
-      - { series: "surge_first_try_seconds_count", values: "0+100x400" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="accepted"}', values: "0+99x400" }
+      - { series: 'hookdrill_webhooks_total{source="-",outcome="error"}', values: "0+1x400" }
+      - { series: 'hookdrill_first_try_seconds_bucket{le="5.0"}', values: "0+90x400" }
+      - { series: "hookdrill_first_try_seconds_count", values: "0+100x400" }
     alert_rule_test:
-      - { eval_time: 390m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 1% of the time", runbook: docs/runbook.md#surgerefuseswebhooksfast } }] }
-      - { eval_time: 390m, alertname: SurgeDeliversLateFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The first try starts too late 10% of the time", runbook: docs/runbook.md#surgedeliverslatefast } }] }
+      - { eval_time: 390m, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 1% of the time", runbook: docs/runbook.md#hookdrillrefuseswebhooksfast } }] }
+      - { eval_time: 390m, alertname: HookdrillDeliversLateFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The first try starts too late 10% of the time", runbook: docs/runbook.md#hookdrilldeliverslatefast } }] }
 
   - name: strangers send wrong signatures all day, and one of five real webhooks fails
     interval: 1m
     input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="bad_signature"}', values: "0+500x120" }
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0x60 0+1x4 4x55" }
-      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0x62 1x57" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="bad_signature"}', values: "0+500x120" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="accepted"}', values: "0x60 0+1x4 4x55" }
+      - { series: 'hookdrill_webhooks_total{source="-",outcome="error"}', values: "0x62 1x57" }
     alert_rule_test:
-      - { eval_time: 66m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
+      - { eval_time: 66m, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [] }
 
   - name: every fifth delivery starts later than 5 s
     interval: 1m
     input_series:
-      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+80x120" }
-      - { series: "surge_first_try_seconds_count", values: "0+100x120" }
+      - { series: 'hookdrill_first_try_seconds_bucket{le="5.0"}', values: "0+80x120" }
+      - { series: "hookdrill_first_try_seconds_count", values: "0+100x120" }
     alert_rule_test:
       - eval_time: 90m
-        alertname: SurgeDeliversLateFast
+        alertname: HookdrillDeliversLateFast
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "The first try starts too late 20% of the time"
-              runbook: docs/runbook.md#surgedeliverslatefast
+              runbook: docs/runbook.md#hookdrilldeliverslatefast
 
   - name: one of two API and worker processes is gone, then the other one too
     interval: 15s
@@ -83,140 +83,140 @@ tests:
       - { series: 'up{job="worker",instance="a"}', values: "1x20 0x20" }
       - { series: 'up{job="worker",instance="b"}', values: "1x40 _x20" }
     alert_rule_test:
-      - { eval_time: 9m, alertname: SurgeApiDown, exp_alerts: [] }
-      - { eval_time: 9m, alertname: SurgeNoWorkers, exp_alerts: [] }
+      - { eval_time: 9m, alertname: HookdrillApiDown, exp_alerts: [] }
+      - { eval_time: 9m, alertname: HookdrillNoWorkers, exp_alerts: [] }
       - eval_time: 18m
-        alertname: SurgeApiDown
+        alertname: HookdrillApiDown
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "No API process answers. Webhooks are lost if the senders do not repeat them"
-              runbook: docs/runbook.md#surgeapidown
+              runbook: docs/runbook.md#hookdrillapidown
       - eval_time: 18m
-        alertname: SurgeNoWorkers
+        alertname: HookdrillNoWorkers
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "No worker is running. Webhooks are stored, but nothing is delivered"
-              runbook: docs/runbook.md#surgenoworkers
+              runbook: docs/runbook.md#hookdrillnoworkers
 
   - name: one worker loses Redis (its own network), then both
     interval: 15s
     input_series:
-      - { series: 'surge_redis_up{job="worker",instance="a"}', values: "0x40" }
-      - { series: 'surge_redis_up{job="worker",instance="b"}', values: "1x20 0x20" }
+      - { series: 'hookdrill_redis_up{job="worker",instance="a"}', values: "0x40" }
+      - { series: 'hookdrill_redis_up{job="worker",instance="b"}', values: "1x20 0x20" }
     alert_rule_test:
-      - { eval_time: 4m, alertname: SurgeRedisDown, exp_alerts: [] }
+      - { eval_time: 4m, alertname: HookdrillRedisDown, exp_alerts: [] }
       - eval_time: 8m
-        alertname: SurgeRedisDown
+        alertname: HookdrillRedisDown
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "No process reaches Redis. Webhooks are stored, but nothing is delivered"
-              runbook: docs/runbook.md#surgeredisdown
+              runbook: docs/runbook.md#hookdrillredisdown
 
   - name: all workers are gone. That must not look like a dead Redis
     interval: 15s
     input_series:
-      - { series: 'surge_redis_up{job="api",instance="a"}', values: "1x40" }
-      - { series: 'surge_redis_up{job="worker",instance="b"}', values: "1x10 _x30" }
+      - { series: 'hookdrill_redis_up{job="api",instance="a"}', values: "1x40" }
+      - { series: 'hookdrill_redis_up{job="worker",instance="b"}', values: "1x10 _x30" }
     alert_rule_test:
-      - { eval_time: 9m, alertname: SurgeRedisDown, exp_alerts: [] }
+      - { eval_time: 9m, alertname: HookdrillRedisDown, exp_alerts: [] }
       - eval_time: 9m
-        alertname: SurgeNoWorkers
+        alertname: HookdrillNoWorkers
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "No worker is running. Webhooks are stored, but nothing is delivered"
-              runbook: docs/runbook.md#surgenoworkers
+              runbook: docs/runbook.md#hookdrillnoworkers
 
   - name: work waits and nothing moves. At night nothing waits and nothing moves, and that is fine
     interval: 1m
     input_series:
-      - { series: 'surge_queue_depth{part="lag"}', values: "0x20 40x20" }
-      - { series: 'surge_delivery_attempts_total{outcome="delivered"}', values: "900x40" }
+      - { series: 'hookdrill_queue_depth{part="lag"}', values: "0x20 40x20" }
+      - { series: 'hookdrill_delivery_attempts_total{outcome="delivered"}', values: "900x40" }
     alert_rule_test:
-      - { eval_time: 15m, alertname: SurgeQueueStuck, exp_alerts: [] }
+      - { eval_time: 15m, alertname: HookdrillQueueStuck, exp_alerts: [] }
       - eval_time: 30m
-        alertname: SurgeQueueStuck
+        alertname: HookdrillQueueStuck
         exp_alerts:
           - exp_labels: { severity: page }
             exp_annotations:
               summary: "Deliveries are waiting and workers are running, but nothing moves"
-              runbook: docs/runbook.md#surgequeuestuck
+              runbook: docs/runbook.md#hookdrillqueuestuck
 
   - name: the bus is away for longer than a restart takes
     interval: 1m
     input_series:
-      - { series: 'surge_outbox_oldest_seconds{instance="relay"}', values: "0x10 0+60x3 0x20 _x40" }
-      - { series: 'surge_outbox_oldest_seconds{instance="api"}', values: "0x40 0+60x40" } # the relay is gone, the API still sees it
+      - { series: 'hookdrill_outbox_oldest_seconds{instance="relay"}', values: "0x10 0+60x3 0x20 _x40" }
+      - { series: 'hookdrill_outbox_oldest_seconds{instance="api"}', values: "0x40 0+60x40" } # the relay is gone, the API still sees it
     alert_rule_test:
-      - { eval_time: 14m, alertname: SurgeBusBehind, exp_alerts: [] }
+      - { eval_time: 14m, alertname: HookdrillBusBehind, exp_alerts: [] }
       - eval_time: 51m
-        alertname: SurgeBusBehind
+        alertname: HookdrillBusBehind
         exp_alerts:
           - exp_labels: { severity: ticket }
             exp_annotations:
               summary: "The event bus has not received anything for 10m 0s. Deliveries are not affected; audit log and analytics stand still"
-              runbook: docs/runbook.md#surgebusbehind
+              runbook: docs/runbook.md#hookdrillbusbehind
 
   - name: one of two consumers is gone. A night without webhooks is fine
     interval: 1m
     input_series:
-      - { series: 'surge_relayed_total', values: "0x30 0+100x60" }
-      - { series: 'surge_bus_events_total{consumer="audit",outcome="new"}', values: "0x30 0+100x60" }
-      - { series: 'surge_bus_events_total{consumer="analytics",outcome="new"}', values: "0x30 0+100x20 _x40" }
+      - { series: 'hookdrill_relayed_total', values: "0x30 0+100x60" }
+      - { series: 'hookdrill_bus_events_total{consumer="audit",outcome="new"}', values: "0x30 0+100x60" }
+      - { series: 'hookdrill_bus_events_total{consumer="analytics",outcome="new"}', values: "0x30 0+100x20 _x40" }
     alert_rule_test:
-      - { eval_time: 30m, alertname: SurgeConsumerStopped, exp_alerts: [] }
-      - { eval_time: 50m, alertname: SurgeConsumerStopped, exp_alerts: [] }
+      - { eval_time: 30m, alertname: HookdrillConsumerStopped, exp_alerts: [] }
+      - { eval_time: 50m, alertname: HookdrillConsumerStopped, exp_alerts: [] }
       - eval_time: 75m
-        alertname: SurgeConsumerStopped
+        alertname: HookdrillConsumerStopped
         exp_alerts:
           - exp_labels: { severity: ticket }
             exp_annotations:
               summary: "Events go to the bus, but audit or analytics does not read them"
-              runbook: docs/runbook.md#surgeconsumerstopped
+              runbook: docs/runbook.md#hookdrillconsumerstopped
 
   - name: the queue grows for a long time. A burst that is being worked off is fine
     interval: 1m
     input_series:
-      - { series: 'surge_queue_depth{part="lag"}', values: "5000-100x40 1000+200x40" }
+      - { series: 'hookdrill_queue_depth{part="lag"}', values: "5000-100x40 1000+200x40" }
     alert_rule_test:
-      - { eval_time: 35m, alertname: SurgeQueueGrows, exp_alerts: [] }
+      - { eval_time: 35m, alertname: HookdrillQueueGrows, exp_alerts: [] }
       - eval_time: 70m
-        alertname: SurgeQueueGrows
+        alertname: HookdrillQueueGrows
         exp_alerts:
           - exp_labels: { severity: ticket }
             exp_annotations:
-              summary: "6800 deliveries are waiting and it is getting worse. At SURGE_MAX_BACKLOG new webhooks are refused"
-              runbook: docs/runbook.md#surgequeuegrows
+              summary: "6800 deliveries are waiting and it is getting worse. At HOOKDRILL_MAX_BACKLOG new webhooks are refused"
+              runbook: docs/runbook.md#hookdrillqueuegrows
 
   - name: dead letters, one or many
     interval: 1m
     input_series:
-      - { series: 'surge_dead_total{reason="rejected"}', values: "0x10 1x30 1+1x30" }
+      - { series: 'hookdrill_dead_total{reason="rejected"}', values: "0x10 1x30 1+1x30" }
     alert_rule_test:
-      - { eval_time: 20m, alertname: SurgeDeadLetters, exp_alerts: [] }
+      - { eval_time: 20m, alertname: HookdrillDeadLetters, exp_alerts: [] }
       - eval_time: 65m
-        alertname: SurgeDeadLetters
+        alertname: HookdrillDeadLetters
         exp_alerts:
           - exp_labels: { severity: ticket }
             exp_annotations:
               summary: "15 deliveries were given up in 15 minutes"
-              runbook: docs/runbook.md#surgedeadletters
+              runbook: docs/runbook.md#hookdrilldeadletters
 
   - name: most tries fail for a while
     interval: 1m
     input_series:
-      - { series: 'surge_delivery_attempts_total{outcome="delivered"}', values: "0+90x20 1800+20x30" }
-      - { series: 'surge_delivery_attempts_total{outcome="retry"}', values: "0+10x20 200+80x30" }
+      - { series: 'hookdrill_delivery_attempts_total{outcome="delivered"}', values: "0+90x20 1800+20x30" }
+      - { series: 'hookdrill_delivery_attempts_total{outcome="retry"}', values: "0+10x20 200+80x30" }
     alert_rule_test:
-      - { eval_time: 20m, alertname: SurgeDestinationsFail, exp_alerts: [] }
+      - { eval_time: 20m, alertname: HookdrillDestinationsFail, exp_alerts: [] }
       - eval_time: 45m
-        alertname: SurgeDestinationsFail
+        alertname: HookdrillDestinationsFail
         exp_alerts:
           - exp_labels: { severity: ticket }
-            exp_annotations: { summary: "80% of the tries fail", runbook: docs/runbook.md#surgedestinationsfail }
+            exp_annotations: { summary: "80% of the tries fail", runbook: docs/runbook.md#hookdrilldestinationsfail }
 
   - name: an update restarts all four workers once
     interval: 1m
@@ -226,7 +226,7 @@ tests:
       - { series: 'process_start_time_seconds{job="worker",instance="c"}', values: "100x10 702x20" }
       - { series: 'process_start_time_seconds{job="worker",instance="d"}', values: "100x10 703x20" }
     alert_rule_test:
-      - { eval_time: 15m, alertname: SurgeWorkersCrash, exp_alerts: [] }
+      - { eval_time: 15m, alertname: HookdrillWorkersCrash, exp_alerts: [] }
 
   - name: a crash loop restarts one worker again and again
     interval: 1m
@@ -234,9 +234,9 @@ tests:
       - { series: 'process_start_time_seconds{job="worker",instance="a"}', values: "100x10 700x60" }
       - { series: 'process_start_time_seconds{job="worker",instance="b"}', values: "100x10 700x30 2500+60x10" }
     alert_rule_test:
-      - { eval_time: 12m, alertname: SurgeWorkersCrash, exp_alerts: [] }
+      - { eval_time: 12m, alertname: HookdrillWorkersCrash, exp_alerts: [] }
       - eval_time: 45m
-        alertname: SurgeWorkersCrash
+        alertname: HookdrillWorkersCrash
         exp_alerts:
           - exp_labels: { severity: ticket }
-            exp_annotations: { summary: "One worker was restarted 4 times in 15 minutes", runbook: docs/runbook.md#surgeworkerscrash }
+            exp_annotations: { summary: "One worker was restarted 4 times in 15 minutes", runbook: docs/runbook.md#hookdrillworkerscrash }

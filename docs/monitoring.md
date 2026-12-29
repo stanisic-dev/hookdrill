@@ -2,7 +2,7 @@
 
 `make monitoring` adds Grafana (:3000), Prometheus (:9090) and Jaeger (:16686). Settings: [.env.example](../.env.example) and `app/config.py`.
 
-Surge has two objectives (SLO), and Prometheus calculates how fast the allowed failures are being used up:
+Hookdrill has two objectives (SLO), and Prometheus calculates how fast the allowed failures are being used up:
 
 * **99.9 %** of webhooks are stored; a wrong signature is the sender's mistake and does not count;
 * for **99 %** of deliveries the first try starts **within 5 seconds**.

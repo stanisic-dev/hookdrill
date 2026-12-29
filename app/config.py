@@ -1,4 +1,4 @@
-"""All settings come from the environment (12-factor), prefix SURGE_. See .env.example."""
+"""All settings come from the environment (12-factor), prefix HOOKDRILL_. See .env.example."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="SURGE_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="HOOKDRILL_", env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql://surge:surge@localhost:5432/surge"
+    database_url: str = "postgresql://hookdrill:hookdrill@localhost:5432/hookdrill"
     redis_url: str = "redis://localhost:6379/0"
 
     # Required, no default: encrypts webhook secrets in Postgres. Comma-separated; the first key encrypts,
@@ -24,10 +24,10 @@ class Settings(BaseSettings):
     # Destinations on private networks are blocked (SSRF) unless their host name or network is listed here.
     egress_allow: str = ""
 
-    stream: str = "surge:work"
-    group: str = "surge-workers"
-    dlq_stream: str = "surge:dlq"
-    retry_zset: str = "surge:retry"
+    stream: str = "hookdrill:work"
+    group: str = "hookdrill-workers"
+    dlq_stream: str = "hookdrill:dlq"
+    retry_zset: str = "hookdrill:retry"
 
     # Backpressure: refuse new events (503 + Retry-After) when this many deliveries are waiting.
     max_backlog: int = 10_000
@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     store_wait_s: float = 2.0
     db_pool_size: int = 10
     db_acquire_timeout_s: float = 2.0
-    # Every process brings the schema up to date when it starts. On Kubernetes one Job does it (surge-migrate), and
+    # Every process brings the schema up to date when it starts. On Kubernetes one Job does it (hookdrill-migrate), and
     # the others only check.
     migrate_on_start: bool = True
     stream_trim_maxlen: int = 200_000
@@ -63,7 +63,7 @@ class Settings(BaseSettings):
 
     # Event bus (Kafka protocol), optional: finished deliveries for other systems. Empty = off, nothing is written.
     bus_brokers: str = ""
-    bus_topic: str = "surge.deliveries.v1"
+    bus_topic: str = "hookdrill.deliveries.v1"
     bus_partitions: int = 6
     bus_replicas: int = 1
     bus_retention_days: int = 7
@@ -93,12 +93,12 @@ class Settings(BaseSettings):
 
     worker_metrics_port: int = 9100  # also relay and consumers; with /healthz and /readyz (app/health.py)
     log_level: str = "INFO"
-    service_name: str = "surge"
+    service_name: str = "hookdrill"
 
     @model_validator(mode="after")
     def _check(self) -> Settings:
         if self.bootstrap_api_key and len(self.bootstrap_api_key) < 32:
-            raise ValueError("SURGE_BOOTSTRAP_API_KEY must be at least 32 characters")
+            raise ValueError("HOOKDRILL_BOOTSTRAP_API_KEY must be at least 32 characters")
         return self
 
 

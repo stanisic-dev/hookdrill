@@ -6,14 +6,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OLD=$1 NEW=$2 RATE=${3:-1000} ROUNDS=${4:-3}
-P=surgecompare
+P=hookdrillcompare
 W=$(mktemp -d); mkdir "$W/out"; chmod 755 "$W"; chmod 777 "$W/out"
 rand() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
-SURGE_ENCRYPTION_KEY=$(rand | tr '+/' '-_')
+HOOKDRILL_ENCRYPTION_KEY=$(rand | tr '+/' '-_')
 RECEIVER_SECRET=whsec_$(rand)
-SURGE_BOOTSTRAP_API_KEY=srg_$(rand | tr '+/' '-_' | tr -d '=')
-export SURGE_ENCRYPTION_KEY RECEIVER_SECRET SURGE_BOOTSTRAP_API_KEY
-export SURGE_MAX_BACKLOG=2000 SURGE_BACKOFF_BASE_S=0.5 SURGE_BACKOFF_CAP_S=10
+HOOKDRILL_BOOTSTRAP_API_KEY=hkd_$(rand | tr '+/' '-_' | tr -d '=')
+export HOOKDRILL_ENCRYPTION_KEY RECEIVER_SECRET HOOKDRILL_BOOTSTRAP_API_KEY
+export HOOKDRILL_MAX_BACKLOG=2000 HOOKDRILL_BACKOFF_BASE_S=0.5 HOOKDRILL_BACKOFF_CAP_S=10
 stop() { docker compose -p "$P" down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap 'stop; rm -rf "$W"' EXIT
 
@@ -31,7 +31,7 @@ run() {  # name commit [extra compose file]
   docker run --rm --network "${P}_default" curlimages/curl:8.10.1 -fsS -X POST "http://receiver:9000/fail?rate=0.05" >/dev/null
   local before; before=$(cpu)
   docker run --rm --network "${P}_default" -v "$PWD/loadtest:/lt:ro" -v "$W/out:/out" -e BASE=http://lb:8080 \
-    -e API_KEY="$SURGE_BOOTSTRAP_API_KEY" -e RECEIVER_SECRET="$RECEIVER_SECRET" -e RUN="c$(date +%s)" -e RATE="$RATE" \
+    -e API_KEY="$HOOKDRILL_BOOTSTRAP_API_KEY" -e RECEIVER_SECRET="$RECEIVER_SECRET" -e RUN="c$(date +%s)" -e RATE="$RATE" \
     -e DURATION=30s -e MAX_REFUSED=1 -e P95_MS=60000 \
     grafana/k6:0.54.0 run --quiet --summary-export /out/k6.json /lt/k6.js >"$W/k6.log" 2>&1 \
     || [ $? = 99 ] || { tail -20 "$W/k6.log" >&2; exit 1; }   # 99 = a limit was crossed, the numbers are still good

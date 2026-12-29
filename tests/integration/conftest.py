@@ -27,7 +27,7 @@ from app.egress import Allow, Sender
 from app.receiver import create_receiver
 from app.worker import Worker
 
-ADMIN = "srg_integration-test-admin-key-0123456789"
+ADMIN = "hkd_integration-test-admin-key-0123456789"
 GENERIC_SECRET = "generic-secret"  # noqa: S105
 
 
@@ -118,7 +118,7 @@ class Env:
         api.init_state(self.app, s, pool, redis)
         self.http = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app),
-            base_url="http://surge",
+            base_url="http://hookdrill",
             headers={"authorization": f"Bearer {ADMIN}"},
         )
 

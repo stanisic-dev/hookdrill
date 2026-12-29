@@ -100,7 +100,7 @@ class SourceIn(In):
     secret: Secret | None = Field(
         default=None,
         description="The provider's signing secret. Stripe and Shopify give you one. For the other kinds leave it "
-        "out and Surge creates one.",
+        "out and Hookdrill creates one.",
     )
     destination_ids: list[UUID] = Field(default=[], max_length=20)
 
@@ -242,7 +242,7 @@ class DestinationIn(In):
     )
     url: str | None = Field(default=None, max_length=2000)
     secret: Secret | None = Field(
-        default=None, description="Signs outgoing requests ('whsec_' + base64). Created by Surge if left out."
+        default=None, description="Signs outgoing requests ('whsec_' + base64). Created by Hookdrill if left out."
     )
     timeout_s: float = Field(default=15, ge=1, le=30)
     max_attempts: int = Field(default=12, ge=1, le=30)

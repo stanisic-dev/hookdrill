@@ -40,7 +40,7 @@ export class Api {
         });
       } catch (e) {
         if (signal?.aborted) throw e;
-        throw new ApiError(0, "unreachable", "Surge does not answer. Is it running?");
+        throw new ApiError(0, "unreachable", "Hookdrill does not answer. Is it running?");
       }
       if (r.ok) return (r.status === 204 ? undefined : await r.json()) as T;
       if (r.status === 429 && tries < 4) {

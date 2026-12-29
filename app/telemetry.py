@@ -66,5 +66,5 @@ def current_trace_id() -> str | None:
     return format(ctx.trace_id, "032x") if ctx.is_valid and ctx.trace_flags.sampled else None
 
 
-tracer = trace.get_tracer("surge")
+tracer = trace.get_tracer("hookdrill")
 log = structlog.get_logger()

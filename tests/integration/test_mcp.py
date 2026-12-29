@@ -94,7 +94,7 @@ async def test_without_a_valid_key_nothing_answers(env, mcp):
     ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
     accept = {"accept": "application/json, text/event-stream"}
     async with httpx.AsyncClient() as c:
-        for headers in ({}, {"authorization": "Bearer srg_wrong"}, {"authorization": "Basic abc"}):
+        for headers in ({}, {"authorization": "Bearer hkd_wrong"}, {"authorization": "Basic abc"}):
             r = await c.post(mcp.url, json=ask, headers={**accept, **headers})
             assert r.status_code == 401 and "tools" not in r.text
         r = await c.post(

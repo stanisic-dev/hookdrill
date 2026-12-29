@@ -1,6 +1,6 @@
 # Fixed CPU budget for the benchmark so numbers are reproducible:
 # nginx load balancer 1 CPU, api 2 replicas x 1 CPU, worker N replicas x 1 CPU, postgres 2 CPU, redis 1 CPU,
-# test receiver 1 CPU (it is part of the measurement, not of Surge). million.sh sets a larger budget with the variables.
+# test receiver 1 CPU (it is part of the measurement, not of Hookdrill). million.sh sets a larger budget with the variables.
 services:
   api:
     ports: !reset []

@@ -1,6 +1,6 @@
 {
- "uid": "surge",
- "title": "Surge",
+ "uid": "hookdrill",
+ "title": "Hookdrill",
  "schemaVersion": 39,
  "version": 2,
  "refresh": "5s",
@@ -51,7 +51,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "1 - surge:ingest_errors:ratio_rate1h"
+     "expr": "1 - hookdrill:ingest_errors:ratio_rate1h"
     }
    ]
   },
@@ -59,7 +59,7 @@
    "id": 21,
    "type": "stat",
    "title": "First try within 5 s, last hour",
-   "description": "SLO: for 99 % of deliveries the first request to the destination starts within 5 seconds. How long the destination takes is not Surge's to promise. After a restart, what a worker did before Prometheus read it for the first time can be missing here. For exact numbers after an incident ask Postgres (docs/runbook.md).",
+   "description": "SLO: for 99 % of deliveries the first request to the destination starts within 5 seconds. How long the destination takes is not Hookdrill's to promise. After a restart, what a worker did before Prometheus read it for the first time can be missing here. For exact numbers after an incident ask Postgres (docs/runbook.md).",
    "gridPos": {
     "x": 6,
     "y": 0,
@@ -97,7 +97,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "1 - surge:delivery_late:ratio_rate1h"
+     "expr": "1 - hookdrill:delivery_late:ratio_rate1h"
     }
    ]
   },
@@ -125,22 +125,22 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "surge:ingest_errors:ratio_rate5m / 0.001",
+     "expr": "hookdrill:ingest_errors:ratio_rate5m / 0.001",
      "legendFormat": "accepting, 5 min"
     },
     {
      "refId": "B",
-     "expr": "surge:ingest_errors:ratio_rate1h / 0.001",
+     "expr": "hookdrill:ingest_errors:ratio_rate1h / 0.001",
      "legendFormat": "accepting, 1 h"
     },
     {
      "refId": "C",
-     "expr": "surge:delivery_late:ratio_rate5m / 0.01",
+     "expr": "hookdrill:delivery_late:ratio_rate5m / 0.01",
      "legendFormat": "first try, 5 min"
     },
     {
      "refId": "D",
-     "expr": "surge:delivery_late:ratio_rate1h / 0.01",
+     "expr": "hookdrill:delivery_late:ratio_rate1h / 0.01",
      "legendFormat": "first try, 1 h"
     },
     {
@@ -269,7 +269,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "min(surge_redis_up)"
+     "expr": "min(hookdrill_redis_up)"
     }
    ]
   },
@@ -297,7 +297,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(surge_live_clients)"
+     "expr": "sum(hookdrill_live_clients)"
     }
    ]
   },
@@ -324,7 +324,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(surge_webhooks_total{outcome=\"accepted\"}[1m]))"
+     "expr": "sum(rate(hookdrill_webhooks_total{outcome=\"accepted\"}[1m]))"
     }
    ]
   },
@@ -351,7 +351,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(surge_delivery_attempts_total{outcome=\"delivered\"}[1m]))"
+     "expr": "sum(rate(hookdrill_delivery_attempts_total{outcome=\"delivered\"}[1m]))"
     }
    ]
   },
@@ -378,7 +378,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "max(surge_queue_depth{part=\"lag\"}) + max(surge_queue_depth{part=\"pending\"})"
+     "expr": "max(hookdrill_queue_depth{part=\"lag\"}) + max(hookdrill_queue_depth{part=\"pending\"})"
     }
    ]
   },
@@ -406,7 +406,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(increase(surge_dead_total[1h]))"
+     "expr": "sum(increase(hookdrill_dead_total[1h]))"
     }
    ]
   },
@@ -433,7 +433,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))"
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(hookdrill_end_to_end_seconds_bucket[5m])))"
     }
    ]
   },
@@ -461,7 +461,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(increase(surge_llm_cost_usd_total[1h]))"
+     "expr": "sum(increase(hookdrill_llm_cost_usd_total[1h]))"
     }
    ]
   },
@@ -488,12 +488,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (outcome) (rate(surge_webhooks_total[1m]))",
+     "expr": "sum by (outcome) (rate(hookdrill_webhooks_total[1m]))",
      "legendFormat": "in: {{outcome}}"
     },
     {
      "refId": "B",
-     "expr": "sum by (outcome) (rate(surge_delivery_attempts_total[1m]))",
+     "expr": "sum by (outcome) (rate(hookdrill_delivery_attempts_total[1m]))",
      "legendFormat": "out: {{outcome}}"
     }
    ],
@@ -522,22 +522,22 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.5, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))",
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(hookdrill_end_to_end_seconds_bucket[5m])))",
      "legendFormat": "e2e p50"
     },
     {
      "refId": "B",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(hookdrill_end_to_end_seconds_bucket[5m])))",
      "legendFormat": "e2e p95"
     },
     {
      "refId": "C",
-     "expr": "histogram_quantile(0.99, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))",
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(hookdrill_end_to_end_seconds_bucket[5m])))",
      "legendFormat": "e2e p99"
     },
     {
      "refId": "D",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_ingest_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(hookdrill_ingest_seconds_bucket[1m])))",
      "legendFormat": "ingest p95"
     }
    ],
@@ -566,7 +566,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "max by (part) (surge_queue_depth)",
+     "expr": "max by (part) (hookdrill_queue_depth)",
      "legendFormat": "{{part}}"
     }
    ]
@@ -594,22 +594,22 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(rate(surge_retries_total[1m]))",
+     "expr": "sum(rate(hookdrill_retries_total[1m]))",
      "legendFormat": "retries/s"
     },
     {
      "refId": "B",
-     "expr": "sum by (reason) (rate(surge_dead_total[1m]))",
+     "expr": "sum by (reason) (rate(hookdrill_dead_total[1m]))",
      "legendFormat": "dead {{reason}}/s"
     },
     {
      "refId": "C",
-     "expr": "sum(rate(surge_reclaimed_total[1m]))",
+     "expr": "sum(rate(hookdrill_reclaimed_total[1m]))",
      "legendFormat": "reclaimed/s"
     },
     {
      "refId": "D",
-     "expr": "sum(rate(surge_reconciled_total[1m]))",
+     "expr": "sum(rate(hookdrill_reconciled_total[1m]))",
      "legendFormat": "re-enqueued/s"
     }
    ]
@@ -637,12 +637,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (direction) (rate(surge_llm_tokens_total[1m]))",
+     "expr": "sum by (direction) (rate(hookdrill_llm_tokens_total[1m]))",
      "legendFormat": "tokens {{direction}}"
     },
     {
      "refId": "B",
-     "expr": "sum(surge_inflight)",
+     "expr": "sum(hookdrill_inflight)",
      "legendFormat": "in flight"
     }
    ]
@@ -670,7 +670,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (outcome) (rate(surge_webhooks_total{outcome!=\"accepted\"}[1m]))",
+     "expr": "sum by (outcome) (rate(hookdrill_webhooks_total{outcome!=\"accepted\"}[1m]))",
      "legendFormat": "{{outcome}}"
     }
    ]
@@ -698,14 +698,14 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.95, sum by (le, model) (rate(surge_llm_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.95, sum by (le, model) (rate(hookdrill_llm_seconds_bucket[1m])))",
      "legendFormat": "{{model}}"
     }
    ]
   }
  ],
  "tags": [
-  "surge"
+  "hookdrill"
  ],
  "annotations": {
   "list": [

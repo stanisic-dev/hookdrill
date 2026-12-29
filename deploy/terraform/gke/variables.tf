@@ -12,7 +12,7 @@ variable "region" {
 variable "name" {
   description = "Name of the cluster, the network and the image repository."
   type        = string
-  default     = "surge"
+  default     = "hookdrill"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{1,20}[a-z0-9]$", var.name))

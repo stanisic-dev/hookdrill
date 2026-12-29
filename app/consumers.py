@@ -67,10 +67,10 @@ class HttpConsumer:
             "webhook-id": msg_id,
             "webhook-timestamp": str(now),
             "webhook-signature": signatures.sign_standard(self.secret(job["secret"]), msg_id, now, body),
-            "surge-source": job["source"],
-            "surge-delivery-id": str(job["id"]),
-            "surge-attempt": str(job["attempts"]),
-            "surge-round": str(job["round"]),
+            "hookdrill-source": job["source"],
+            "hookdrill-delivery-id": str(job["id"]),
+            "hookdrill-attempt": str(job["attempts"]),
+            "hookdrill-round": str(job["round"]),
         }
         try:
             res = await self.sender.post(job["url"], headers, body, float(job["timeout_s"]))

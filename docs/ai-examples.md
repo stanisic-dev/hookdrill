@@ -4,10 +4,10 @@ None of this is needed to run the gateway, and nothing calls a real model withou
 
 ## Ask an assistant why webhooks failed (MCP)
 
-Surge is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. With Claude Code, for example:
+Hookdrill is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. With Claude Code, for example:
 
 ```bash
-claude mcp add --transport http surge http://localhost:8000/mcp --header "Authorization: Bearer $KEY"
+claude mcp add --transport http hookdrill http://localhost:8000/mcp --header "Authorization: Bearer $KEY"
 ```
 
 It gets three tools: list failed deliveries, show one, replay one. Give it a key with only `read` if it should only look; replaying needs the right `replay` and a second call with a code, which the assistant is told to ask you about first. Text from webhooks is marked as untrusted. [A real session](mcp-session.md), [ADR 29](adr/0029-mcp.md)
@@ -31,4 +31,4 @@ A destination with `"kind": "triage"` lets a language model sort support tickets
 
 ## An agent that prepares replies
 
-`make support` starts an [example application](../support/README.md) behind Surge: an agent (LangGraph) gets a ticket as a webhook, looks up the order and the help articles, and proposes a reply. Nothing is sent before a person approves it. In 72 recorded runs, 30 of them with hostile tickets, it proposed no unsafe reply; in three it wrote a misleading note for the colleague. That is a small sample. What it must never do is therefore not left to the model but written in code, and tested with a "model" that is already on the attacker's side.
+`make support` starts an [example application](../support/README.md) behind Hookdrill: an agent (LangGraph) gets a ticket as a webhook, looks up the order and the help articles, and proposes a reply. Nothing is sent before a person approves it. In 72 recorded runs, 30 of them with hostile tickets, it proposed no unsafe reply; in three it wrote a misleading note for the colleague. That is a small sample. What it must never do is therefore not left to the model but written in code, and tested with a "model" that is already on the attacker's side.

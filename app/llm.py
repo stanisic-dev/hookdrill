@@ -262,7 +262,7 @@ class OpenAIModel:
 
 def make_model(kind: str, *, api_key: str, model: str, timeout_s: float, base_url: str = "") -> Model:
     if not api_key:
-        raise RuntimeError(f"SURGE_LLM_API_KEY is required for provider {kind!r}")
+        raise RuntimeError(f"HOOKDRILL_LLM_API_KEY is required for provider {kind!r}")
     if kind == "anthropic":
         return AnthropicModel(api_key, model, timeout_s, base_url)
     if kind == "openai":

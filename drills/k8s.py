@@ -4,8 +4,8 @@
     python3 drills/k8s.py smoke           only: install the chart and follow 30 webhooks to the end (CI does this)
     python3 drills/k8s.py up | down       a cluster to play with
 
-Needs Docker, kubectl, helm, and k3d or kind (CLUSTER_TOOL=kind). The cluster is called "surge", listens on 127.0.0.1
-only, and its access file is .kube/surge.yaml: your own kubectl configuration is not touched.
+Needs Docker, kubectl, helm, and k3d or kind (CLUSTER_TOOL=kind). The cluster is called "hookdrill", listens on
+127.0.0.1 only, and its access file is .kube/hookdrill.yaml: your own kubectl configuration is not touched.
 
 Requests go in through the Service like in a real cluster, and the ids are compared exactly as in run.py."""
 
@@ -31,8 +31,8 @@ import run as base  # noqa: E402 - it reads the ports when it is imported
 from run import ROOT, Drill, call, fail, until  # noqa: E402
 
 TOOL = os.environ.get("CLUSTER_TOOL", "k3d")
-NAME = NS = "surge"
-KUBE = ROOT / ".kube" / "surge.yaml"
+NAME = NS = "hookdrill"
+KUBE = ROOT / ".kube" / "hookdrill.yaml"
 KEDA = (
     "https://github.com/kedacore/keda/releases/download/v2.21.2/keda-2.21.2-core.yaml",
     "b012c7786cf7800800de03aacd4b76615ca8c3bd08e12ba7d0f52040982ae57c",
@@ -55,12 +55,12 @@ def kubectl(*args: str, **kw: object) -> str:
 
 def helm(*values: str, wait_s: int = 240) -> None:
     sets = [x for v in values for x in ("--set", v)]
-    sh("helm", "upgrade", "--install", NAME, "deploy/helm/surge", "-n", NS, "-f", "deploy/k8s/values-local.yaml",
+    sh("helm", "upgrade", "--install", NAME, "deploy/helm/hookdrill", "-n", NS, "-f", "deploy/k8s/values-local.yaml",
        *sets, "--wait", "--timeout", f"{wait_s}s")  # fmt: skip
 
 
 def sql(query: str) -> list[list[str]]:
-    out = kubectl("exec", "postgres-0", "--", "psql", "-XAtq", "-F", "\t", "-U", "surge", "-c", query)
+    out = kubectl("exec", "postgres-0", "--", "psql", "-XAtq", "-F", "\t", "-U", "hookdrill", "-c", query)
     return [line.split("\t") for line in out.splitlines()]
 
 
@@ -89,7 +89,7 @@ def cluster_exists() -> bool:
 
 
 def load_images() -> None:
-    images = ("surge:k8s-1", "surge:k8s-2")
+    images = ("hookdrill:k8s-1", "hookdrill:k8s-2")
     if TOOL == "kind":
         sh("kind", "load", "docker-image", "--name", NAME, *images)
     else:
@@ -127,10 +127,10 @@ def install_keda() -> None:
 
 def keys() -> dict[str, str]:
     """The secrets of the installation: from the cluster if they are there, otherwise new random ones."""
-    names = {"encryption-key": "SURGE_ENCRYPTION_KEY", "bootstrap-api-key": "SURGE_BOOTSTRAP_API_KEY",
+    names = {"encryption-key": "HOOKDRILL_ENCRYPTION_KEY", "bootstrap-api-key": "HOOKDRILL_BOOTSTRAP_API_KEY",
              "receiver-secret": "RECEIVER_SECRET"}  # fmt: skip
     template = "{{range $k, $v := .data}}{{$k}}={{$v | base64decode}}\n{{end}}"
-    there = kubectl("get", "secret", "surge", "-o", f"go-template={template}", check=False)
+    there = kubectl("get", "secret", "hookdrill", "-o", f"go-template={template}", check=False)
     if there:
         found = dict(line.split("=", 1) for line in there.splitlines() if "=" in line)
         base.ENV.update({env: found[k] for k, env in names.items()})
@@ -138,7 +138,7 @@ def keys() -> dict[str, str]:
     password = base.secrets.token_hex(16)
     return {k: base.ENV[env] for k, env in names.items()} | {
         "postgres-password": password,
-        "database-url": f"postgresql://surge:{password}@postgres:5432/surge",
+        "database-url": f"postgresql://hookdrill:{password}@postgres:5432/hookdrill",
         "redis-url": "redis://redis:6379/0",
     }
 
@@ -149,9 +149,9 @@ def up() -> None:
     def say(text: str) -> None:
         print(f"   {time.monotonic() - t0:5.0f}s  {text}", flush=True)
 
-    if not os.environ.get("SURGE_IMAGE_READY"):
-        base.docker("build", "-q", "-t", "surge:k8s-1", ".")
-    base.docker("tag", "surge:k8s-1", "surge:k8s-2")  # "the next version": the same program under another name
+    if not os.environ.get("HOOKDRILL_IMAGE_READY"):
+        base.docker("build", "-q", "-t", "hookdrill:k8s-1", ".")
+    base.docker("tag", "hookdrill:k8s-1", "hookdrill:k8s-2")  # "the next version": the same program under another name
     say("image built")
     if not cluster_exists():
         create_cluster()
@@ -165,7 +165,7 @@ def up() -> None:
     say("KEDA runs")
     if new := keys():
         # Through stdin, so that no secret is visible in the process list.
-        secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "surge"}, "stringData": new}
+        secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "hookdrill"}, "stringData": new}
         kubectl("apply", "-f", "-", stdin=json.dumps(secret))
     kubectl("apply", "-f", "deploy/k8s/local.yaml")
     for part in ("statefulset/postgres", "statefulset/redis", "statefulset/redpanda", "deploy/receiver"):
@@ -173,7 +173,7 @@ def up() -> None:
     say("Postgres, Redis, Redpanda and the receiver run")
     helm()
     # `helm --wait` does not look at this one: with a wrong address everything runs, and nothing ever scales.
-    kubectl("wait", "--for=condition=Ready", "scaledobject/surge-worker", "--timeout=120s")
+    kubectl("wait", "--for=condition=Ready", "scaledobject/hookdrill-worker", "--timeout=120s")
     say("chart installed")
     until("the API answers", lambda: call(base.API, "GET", "/healthz")["status"] == "ok")
 
@@ -187,7 +187,7 @@ def down() -> None:
         sh("kind", "delete", "cluster", "--name", NAME, check=False)
     else:
         sh("k3d", "cluster", "delete", NAME, check=False)
-    base.docker("rmi", "surge:k8s-1", "surge:k8s-2", check=False)
+    base.docker("rmi", "hookdrill:k8s-1", "hookdrill:k8s-2", check=False)
     KUBE.unlink(missing_ok=True)
 
 
@@ -206,9 +206,9 @@ class Watch:
             self.end.wait(2)
 
     def look(self) -> dict[str, float]:
-        info = kubectl("exec", "redis-0", "--", "redis-cli", "XINFO", "GROUPS", "surge:work").splitlines()
+        info = kubectl("exec", "redis-0", "--", "redis-cli", "XINFO", "GROUPS", "hookdrill:work").splitlines()
         group = dict(zip(info[::2], info[1::2], strict=False))
-        wanted = kubectl("get", "deploy", "surge-worker", "-o", "jsonpath={.spec.replicas} {.status.readyReplicas}")
+        wanted = kubectl("get", "deploy", "hookdrill-worker", "-o", "jsonpath={.spec.replicas} {.status.readyReplicas}")
         want, _, have = wanted.partition(" ")
         connections = sql("SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'")
         return {
@@ -311,7 +311,7 @@ def bad_update(d: Drill) -> None:
     old = set(pods("api"))
     with d.sender.during(d.make_ids(20_000), 20):
         try:
-            helm("config.SURGE_DB_ACQUIRE_TIMEOUT_S=soon", wait_s=45)  # not a number: the program ends at once
+            helm("config.HOOKDRILL_DB_ACQUIRE_TIMEOUT_S=soon", wait_s=45)  # not a number: the program ends at once
             stopped = False
         except RuntimeError:
             stopped = True
@@ -406,12 +406,12 @@ def all_pods() -> set[str]:
 
 
 def image_of(part: str) -> str:
-    return kubectl("get", "deploy", f"surge-{part}", "-o", "jsonpath={.spec.template.spec.containers[0].image}")
+    return kubectl("get", "deploy", f"hookdrill-{part}", "-o", "jsonpath={.spec.template.spec.containers[0].image}")
 
 
 def pause_scaling(workers: int | None) -> None:
     how = "-" if workers is None else f"={workers}"
-    kubectl("annotate", "scaledobject", "surge-worker", f"autoscaling.keda.sh/paused-replicas{how}", "--overwrite")
+    kubectl("annotate", "scaledobject", "hookdrill-worker", f"autoscaling.keda.sh/paused-replicas{how}", "--overwrite")
 
 
 def kill_now(pod: str) -> None:
@@ -442,7 +442,7 @@ def system() -> Iterator[None]:
             save_access()
             keys()
         else:
-            print(f"Starting Surge in a {TOOL} cluster ...", flush=True)
+            print(f"Starting Hookdrill in a {TOOL} cluster ...", flush=True)
             up()
         yield
     finally:
@@ -459,7 +459,7 @@ def main() -> int:
         up()
         print(
             f"\nexport KUBECONFIG={KUBE}\nkubectl -n {NS} get pods\nScreen: http://localhost:{base.API}   Key:\n"
-            f"kubectl -n {NS} get secret surge -o "
+            f"kubectl -n {NS} get secret hookdrill -o "
             "go-template='{{index .data \"bootstrap-api-key\" | base64decode}}'"
         )
         return 0

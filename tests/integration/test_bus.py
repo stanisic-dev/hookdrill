@@ -175,7 +175,7 @@ async def test_a_process_that_may_not_migrate_stops_when_the_schema_is_old(pool:
     (last,) = await rows(pool, "SELECT * FROM schema_migrations ORDER BY name DESC LIMIT 1")
     await execute(pool, "DELETE FROM schema_migrations WHERE name=%s", last["name"])
     try:
-        with pytest.raises(RuntimeError, match=f"surge-migrate first. Missing: {last['name']}"):
+        with pytest.raises(RuntimeError, match=f"hookdrill-migrate first. Missing: {last['name']}"):
             await db.prepare(pool, False)
     finally:
         await execute(

@@ -6,9 +6,9 @@ import { DeliveriesPage } from "./DeliveriesPage";
 import { Icon, type IconName } from "./icons";
 import { LivePage } from "./LivePage";
 import { Pill, Problem } from "./parts";
-import { message, SurgeContext, useSurge, useSurgeStore } from "./store";
+import { HookdrillContext, message, useHookdrill, useHookdrillStore } from "./store";
 
-const KEY = "surge-key";
+const KEY = "hookdrill-key";
 const PAGES: { path: string; name: string; short?: string; icon: IconName }[] = [
   { path: "live", name: "Live", icon: "pulse" },
   { path: "deliveries", name: "Deliveries", icon: "list" },
@@ -52,18 +52,18 @@ export function App() {
 }
 
 function Shell({ apiKey, refused, leave }: { apiKey: string; refused: () => void; leave: () => void }) {
-  const surge = useSurgeStore(apiKey, refused);
+  const hookdrill = useHookdrillStore(apiKey, refused);
   const [page, id] = useRoute();
-  const dead = surge.stats?.open?.dead ?? 0;
+  const dead = hookdrill.stats?.open?.dead ?? 0;
   useEffect(() => {
-    document.title = `${PAGES.find((p) => p.path === page)?.name} · Surge`;
+    document.title = `${PAGES.find((p) => p.path === page)?.name} · Hookdrill`;
   }, [page]);
   return (
-    <SurgeContext value={surge}>
+    <HookdrillContext value={hookdrill}>
       <header className="top">
         <a className="brand" href="#/live">
           <Logo />
-          Surge
+          Hookdrill
         </a>
         <nav aria-label="Pages">
           {PAGES.map((p) => (
@@ -94,12 +94,12 @@ function Shell({ apiKey, refused, leave }: { apiKey: string; refused: () => void
         {page === "connections" && <ConnectionsPage />}
         {page === "check" && <CheckPage />}
       </main>
-    </SurgeContext>
+    </HookdrillContext>
   );
 }
 
 function Connection() {
-  const { link, server } = useSurge();
+  const { link, server } = useHookdrill();
   return (
     <span className="link" data-testid="link" data-state={link} data-server={server} role="status">
       {link === "live" ? (
@@ -120,7 +120,7 @@ function Theme() {
   const [isDark, setDark] = useState(dark);
   const flip = () => {
     document.documentElement.dataset.theme = isDark ? "light" : "dark";
-    localStorage.setItem("surge-theme", isDark ? "light" : "dark");
+    localStorage.setItem("hookdrill-theme", isDark ? "light" : "dark");
     setDark(!isDark);
   };
   const label = isDark ? "Light theme" : "Dark theme";
@@ -156,16 +156,16 @@ function Login({ refused, enter }: { refused: boolean; enter: (key: string) => v
       <form className="panel" onSubmit={go}>
         <h1>
           <Logo />
-          Surge
+          Hookdrill
         </h1>
         <p>Webhooks in, checked and stored. Then delivered, and tried again until they arrive.</p>
         {refused && !error && <Problem>Your key is no longer valid. Enter another one.</Problem>}
         <label className="field">
           API key
-          <input name="key" type="password" required autoComplete="off" placeholder="srg_…" />
+          <input name="key" type="password" required autoComplete="off" placeholder="hkd_…" />
           <small>
-            The first key is in the file .env, as SURGE_BOOTSTRAP_API_KEY. It stays in this tab and is forgotten when
-            you close it.
+            The first key is in the file .env, as HOOKDRILL_BOOTSTRAP_API_KEY. It stays in this tab and is forgotten
+            when you close it.
           </small>
         </label>
         {error && <Problem>{error}</Problem>}

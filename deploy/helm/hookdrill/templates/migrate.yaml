@@ -3,7 +3,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ .Release.Name }}-migrate
-  labels: {{- include "surge.labels" . | nindent 4 }}
+  labels: {{- include "hookdrill.labels" . | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded # a failed one stays, for its log
@@ -12,21 +12,21 @@ spec:
   activeDeadlineSeconds: 600
   template:
     metadata:
-      labels: {{- include "surge.selector" (dict "root" . "component" "migrate") | nindent 8 }}
+      labels: {{- include "hookdrill.selector" (dict "root" . "component" "migrate") | nindent 8 }}
     spec:
       restartPolicy: Never
-      {{- include "surge.podSecurity" . | nindent 6 }}
+      {{- include "hookdrill.podSecurity" . | nindent 6 }}
       containers:
         - name: migrate
-          command: [surge-migrate]
-          image: {{ include "surge.image" . | quote }}
+          command: [hookdrill-migrate]
+          image: {{ include "hookdrill.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           env: # not from the ConfigMap: a hook runs before the ConfigMap exists
-            - name: SURGE_DATABASE_URL
+            - name: HOOKDRILL_DATABASE_URL
               valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: database-url } }
           resources:
             requests: { cpu: 50m, memory: 128Mi }

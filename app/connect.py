@@ -35,24 +35,24 @@ def explain(url: str, status: int | None, error: str | None) -> str:
     text = error or ""
     if status is not None:
         if status in (301, 302, 303, 307, 308):
-            return "Your application answered with a redirect, and Surge does not follow those. Use the final URL."
+            return "Your application answered with a redirect, and Hookdrill does not follow those. Use the final URL."
         if status in (401, 403):
             return "Your application was reached but refused the request. Does it check with the right secret?"
         if status == 404:
             return "Your application was reached, but it has nothing at this path. Is the path in URL right?"
         if status == 405:
             return "Your application was reached, but this path does not accept POST."
-        return f"Your application was reached and answered {status}. Look at its log; Surge needs any 2xx."
-    if "SURGE_EGRESS_ALLOW" in text:
+        return f"Your application was reached and answered {status}. Look at its log; Hookdrill needs any 2xx."
+    if "HOOKDRILL_EGRESS_ALLOW" in text:
         return (
             "Is this your own application? In Docker, give it the name my-app, which is allowed: "
-            "docker network connect --alias my-app surge_default <your container>. "
-            "Or add its host name to SURGE_EGRESS_ALLOW in .env, then `make up`."
+            "docker network connect --alias my-app hookdrill_default <your container>. "
+            "Or add its host name to HOOKDRILL_EGRESS_ALLOW in .env, then `make up`."
         )
     if "resolve" in text:
         return (
             "This name does not exist inside Docker's network. For an application in another container: "
-            "docker network connect <network of Surge> <your container>"
+            "docker network connect <network of Hookdrill> <your container>"
         )
     if "host.docker.internal" in url:
         return (
@@ -70,7 +70,7 @@ def connect(
         if r.status_code >= 400:
             answer = r.json()
             detail = answer.get("detail") or answer.get("title")
-            if answer.get("code") == "url_not_allowed" and "SURGE_EGRESS_ALLOW" in str(detail):
+            if answer.get("code") == "url_not_allowed" and "HOOKDRILL_EGRESS_ALLOW" in str(detail):
                 detail = f"{detail}\n{explain(url, None, str(detail))}"
             raise Problem(str(detail))
         return r.json() if r.content else None
@@ -89,7 +89,7 @@ def connect(
         raise Problem(f"there is already a source '{name}' of kind {source['kind']}; choose another NAME")
     if not source and not secret and kind in ("stripe", "shopify"):
         found = "docs/stripe.md" if kind == "stripe" else "the client secret of your app in Shopify"
-        raise Problem(f"{kind} creates the secret, so Surge needs it: SECRET=... (where to find it: {found})")
+        raise Problem(f"{kind} creates the secret, so Hookdrill needs it: SECRET=... (where to find it: {found})")
 
     to: dict[str, Any] = {"url": url} | ({"secret": dest_secret} if dest_secret else {})
     dest = named("/destinations")
@@ -103,12 +103,12 @@ def connect(
     else:
         source = call("POST", "/sources", json={"name": name, "kind": kind, **body})
 
-    print(f"{name}: {kind} -> Surge -> {url}\n")
-    print(f"  webhook path        {source['webhook_path']}   (after the address under which Surge is reachable)")
+    print(f"{name}: {kind} -> Hookdrill -> {url}\n")
+    print(f"  webhook path        {source['webhook_path']}   (after the address under which Hookdrill is reachable)")
     if "secret" in source and not secret:
         print(f"  secret              {source['secret']}   enter it at the sender")
     if "secret" in dest and not dest_secret:
-        print(f"  secret to check     {dest['secret']}   for your application, if it checks the signature of Surge")
+        print(f"  secret to check     {dest['secret']}   for your application, if it checks the signature of Hookdrill")
     if ("secret" in source and not secret) or ("secret" in dest and not dest_secret):
         print("                      Secrets are shown only now.")
     print(f"  {WHERE[kind]}\n")
@@ -135,15 +135,15 @@ def connect(
         print(f"\nWORKS: your application answered HTTP {first['status_code']} in {first['duration_ms']} ms.")
         return 0
     print(f"\nNOT YET: {first['error']}\n{explain(url, first['status_code'], first['error'])}")
-    print("Surge keeps trying this test webhook. Repair the problem, then run the same command again.")
+    print("Hookdrill keeps trying this test webhook. Repair the problem, then run the same command again.")
     return 1
 
 
 def main() -> int:
     env = os.environ
     kind, url = env.get("KIND", "").strip().lower(), env.get("URL", "").strip()
-    headers = {"authorization": f"Bearer {env['SURGE_BOOTSTRAP_API_KEY']}"}
-    with httpx.Client(base_url=env.get("SURGE_API", "http://localhost:8000"), headers=headers, timeout=40) as api:
+    headers = {"authorization": f"Bearer {env['HOOKDRILL_BOOTSTRAP_API_KEY']}"}
+    with httpx.Client(base_url=env.get("HOOKDRILL_API", "http://localhost:8000"), headers=headers, timeout=40) as api:
         try:
             secret, dest_secret = env.get("SECRET", "").strip(), env.get("DESTINATION_SECRET", "").strip()
             return connect(api, kind, url, env.get("NAME", "").strip() or kind, secret or None, dest_secret or None)

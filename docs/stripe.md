@@ -1,10 +1,10 @@
 # Stripe webhooks
 
-**Why at all?** Stripe does send failed events again, but with its own schedule, and you can neither see your own history of every try nor send all events of last night again after you have repaired a bug. With Surge you can.
+**Why at all?** Stripe does send failed events again, but with its own schedule, and you can neither see your own history of every try nor send all events of last night again after you have repaired a bug. With Hookdrill you can.
 
 ## While you develop, with the Stripe CLI
 
-1. Let the [Stripe CLI](https://docs.stripe.com/stripe-cli) forward events of your test account to Surge. It prints a signing secret, `whsec_…`:
+1. Let the [Stripe CLI](https://docs.stripe.com/stripe-cli) forward events of your test account to Hookdrill. It prints a signing secret, `whsec_…`:
 
    ```bash
    stripe listen --all-snapshot --forward-to localhost:8000/webhooks/stripe
@@ -22,7 +22,7 @@
 
 ## With real events
 
-1. In Stripe, create a webhook endpoint with the URL `https://<address of Surge>/webhooks/stripe` ([how Surge gets a public address](connect.md#let-the-sender-reach-surge)) and copy its signing secret.
+1. In Stripe, create a webhook endpoint with the URL `https://<address of Hookdrill>/webhooks/stripe` ([how Hookdrill gets a public address](connect.md#let-the-sender-reach-hookdrill)) and copy its signing secret.
 2. `SECRET=whsec_... make connect KIND=stripe URL=…`. If the source exists already, this changes its secret; the old one stays valid, so nothing is refused in between. When the change is done: `PATCH /v1/sources/{id}` with `{"drop_old_secret": true}`.
 
 ## Without Stripe
@@ -37,8 +37,8 @@ curl -s localhost:8000/webhooks/stripe -H "stripe-signature: t=$TS,v1=$SIG" -H '
 
 ## Good to know
 
-* **In your application, check the signature by Surge** (`webhook-signature`, [how](connect.md#what-your-application-receives)). Stripe's own signature is passed on too, but Stripe's libraries refuse it when it is older than 5 minutes, and a late retry or a replay is.
-* The event id of Stripe (`evt_…`) is what Surge recognises duplicates by.
-* Events do not arrive in the order in which they happened, with or without Surge. Use the state in the event or ask Stripe's API; do not count on the order.
+* **In your application, check the signature by Hookdrill** (`webhook-signature`, [how](connect.md#what-your-application-receives)). Stripe's own signature is passed on too, but Stripe's libraries refuse it when it is older than 5 minutes, and a late retry or a replay is.
+* The event id of Stripe (`evt_…`) is what Hookdrill recognises duplicates by.
+* Events do not arrive in the order in which they happened, with or without Hookdrill. Use the state in the event or ask Stripe's API; do not count on the order.
 
 *Checked against Stripe's official Python library and with requests signed as above. Not yet with a real Stripe account.*

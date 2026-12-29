@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { Attempt, DeliveryDetail, EventDetail } from "./api";
 import { Icon, type IconName } from "./icons";
 import { Action, Copy, clock, Dialog, day, Loading, ms, Problem, StatusPill } from "./parts";
-import { message, useFresh, useSurge } from "./store";
+import { message, useFresh, useHookdrill } from "./store";
 
 const OUTCOME: Record<Attempt["outcome"], { icon: IconName; tone: string; text: string }> = {
   started: { icon: "send", tone: "busy", text: "Running now" },
@@ -14,7 +14,7 @@ const OUTCOME: Record<Attempt["outcome"], { icon: IconName; tone: string; text: 
 };
 
 export function DeliveryDrawer({ id, close }: { id: string; close: () => void }) {
-  const { api, lab } = useSurge();
+  const { api, lab } = useHookdrill();
   const read = useCallback((signal: AbortSignal) => api.get<DeliveryDetail>(`/deliveries/${id}`, signal), [api, id]);
   const { data: d, error, again } = useFresh(read, (c) => c.id === id, 300);
   const finished = d?.status === "delivered" || d?.status === "dead";
@@ -131,7 +131,7 @@ function NextTry({ at }: { at: string }) {
 }
 
 function Payload({ eventId }: { eventId: string }) {
-  const { api } = useSurge();
+  const { api } = useHookdrill();
   const [ev, setEv] = useState<EventDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

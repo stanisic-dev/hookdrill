@@ -63,7 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await redis.aclose()
         await pool.close()
 
-    app = FastAPI(title="Surge", version=VERSION, description=DESCRIPTION, lifespan=lifespan)
+    app = FastAPI(title="Hookdrill", version=VERSION, description=DESCRIPTION, lifespan=lifespan)
     errors.install(app)
     webhook = ingest.make_handler(s)
     app.add_middleware(ingest.WebhookPath, handle=webhook)

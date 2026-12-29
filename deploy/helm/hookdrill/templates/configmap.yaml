@@ -1,0 +1,13 @@
+{{- include "hookdrill.check" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  labels: {{- include "hookdrill.labels" . | nindent 4 }}
+data:
+  HOOKDRILL_MIGRATE_ON_START: "false" # the Job in migrate.yaml does it; the pods only check
+  HOOKDRILL_DB_POOL_SIZE: {{ .Values.database.poolSize | quote }}
+  HOOKDRILL_BUS_BROKERS: {{ .Values.bus.brokers | quote }}
+  {{- range $k, $v := .Values.config }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}

@@ -56,7 +56,7 @@ async def test_targets_are_checked(env: Env, monkeypatch, receiver):
     base = await receiver("whatever-secret")
     monkeypatch.setattr(simulator, "is_public", lambda address: True)
     c = await env.call("POST", "/simulations/challenge", 200, json={"url": f"{base}/hook"})
-    assert c["serve_at"] == f"{base}/.well-known/surge-challenge"
+    assert c["serve_at"] == f"{base}/.well-known/hookdrill-challenge"
     s = await env.call("POST", "/simulations", 202, json={"url": f"{base}/hook"} | secret)
     done = await finished(env, s["id"])
     assert done["status"] == "error" and c["content"] in done["error"] and done["report"] is None

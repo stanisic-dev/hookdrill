@@ -37,9 +37,9 @@ from .db import Pool
 from .telemetry import log
 
 RECHECK_S = 30.0  # how often an open connection asks whether its key is still valid
-STREAM, CHANNEL = "surge:live", "surge:live:now"
-WORKERS = "surge:workers"  # hash: worker name -> its last sign of life
-LAB_RUN = "surge:lab:run"  # what app/lab.py is doing
+STREAM, CHANNEL = "hookdrill:live", "hookdrill:live:now"
+WORKERS = "hookdrill:workers"  # hash: worker name -> its last sign of life
+LAB_RUN = "hookdrill:lab:run"  # what app/lab.py is doing
 MAX_ITEMS = 20  # changes listed in one message; the others are only counted
 SECONDS = 120  # length of the throughput chart
 
@@ -286,7 +286,7 @@ UNAUTHORIZED, FORBIDDEN, TRY_LATER = 4401, 4403, 1013
 
 @router.websocket("/v1/live")
 async def live(ws: WebSocket) -> None:
-    """First message from the client: {"key": "srg_...", "last_id": "<last id it has seen, or null>"}.
+    """First message from the client: {"key": "hkd_...", "last_id": "<last id it has seen, or null>"}.
 
     The key is in a message and not in the URL, because URLs end up in the logs of every proxy, and browsers cannot
     set headers for a WebSocket. There is no cookie, so another website cannot open this connection in your name."""

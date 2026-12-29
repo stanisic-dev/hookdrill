@@ -1,20 +1,20 @@
 # How to test your own receiver
 
-Webhook receivers usually work on the first day and fail on a bad one: the same event comes twice, 200 come at once, an old one comes after a new one, somebody sends a forged one. Surge can play all of that against **your** application and say what it does wrong.
+Webhook receivers usually work on the first day and fail on a bad one: the same event comes twice, 200 come at once, an old one comes after a new one, somebody sends a forged one. Hookdrill can play all of that against **your** application and say what it does wrong.
 
 ## 1. Run it
 
-Surge must be running (`make up`), and it must be able to reach your application ([how](connect.md#where-is-your-application)).
+Hookdrill must be running (`make up`), and it must be able to reach your application ([how](connect.md#where-is-your-application)).
 
 ```bash
 SECRET=whsec_... make check-receiver URL=http://my-app:3000/webhooks KIND=standard
 ```
 
-`KIND` and `SECRET` say how the requests are signed, so the check also works for an application that gets webhooks directly and has nothing to do with Surge:
+`KIND` and `SECRET` say how the requests are signed, so the check also works for an application that gets webhooks directly and has nothing to do with Hookdrill:
 
 | your application checks | KIND | SECRET |
 |---|---|---|
-| the signature of Surge | `standard` | the secret of the destination (`make connect` shows it) |
+| the signature of Hookdrill | `standard` | the secret of the destination (`make connect` shows it) |
 | GitHub's own signature | `github` | the secret from the GitHub settings |
 | Stripe's own signature | `stripe` | `whsec_…` of the endpoint |
 
@@ -67,4 +67,4 @@ If your application does the work after the answer, the check waits up to 10 sec
 
 ## Limits, on purpose
 
-This is a test tool, not a way to attack somebody. It sends to this machine and to the hosts you listed in `SURGE_EGRESS_ALLOW`. A public host must first serve a token that proves that you control it, and then gets at most 20 requests per second and 1,000 in total. [ADR 15](adr/0015-simulator-targets.md)
+This is a test tool, not a way to attack somebody. It sends to this machine and to the hosts you listed in `HOOKDRILL_EGRESS_ALLOW`. A public host must first serve a token that proves that you control it, and then gets at most 20 requests per second and 1,000 in total. [ADR 15](adr/0015-simulator-targets.md)

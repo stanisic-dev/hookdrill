@@ -120,7 +120,7 @@ async def amain() -> None:
     s = get_settings()
     setup_logging(s.log_level)
     if not s.bus_brokers:
-        raise SystemExit("SURGE_BUS_BROKERS is empty: there is no bus to write to")
+        raise SystemExit("HOOKDRILL_BUS_BROKERS is empty: there is no bus to write to")
     pool = await db.open_pool(s.database_url, min_size=1, max_size=2)
     await db.prepare(pool, s.migrate_on_start)
     r, health = Relay(s, pool), Health(s.worker_metrics_port)

@@ -321,7 +321,7 @@ export interface paths {
         put?: never;
         /**
          * Challenge
-         * @description What a host must serve to prove that you control it. Not needed for hosts in SURGE_EGRESS_ALLOW.
+         * @description What a host must serve to prove that you control it. Not needed for hosts in HOOKDRILL_EGRESS_ALLOW.
          */
         post: operations["challenge_v1_simulations_challenge_post"];
         delete?: never;
@@ -756,7 +756,7 @@ export interface components {
             url?: string | null;
             /**
              * Secret
-             * @description Signs outgoing requests ('whsec_' + base64). Created by Surge if left out.
+             * @description Signs outgoing requests ('whsec_' + base64). Created by Hookdrill if left out.
              */
             secret?: string | null;
             /**
@@ -987,7 +987,7 @@ export interface components {
         Report: {
             /**
              * Bus
-             * @description false: the event bus is off (SURGE_BUS_BROKERS), so nothing new is counted
+             * @description false: the event bus is off (HOOKDRILL_BUS_BROKERS), so nothing new is counted
              */
             bus: boolean;
             /** Items */
@@ -1174,7 +1174,7 @@ export interface components {
             kind: components["schemas"]["SourceKind"];
             /**
              * Secret
-             * @description The provider's signing secret. Stripe and Shopify give you one. For the other kinds leave it out and Surge creates one.
+             * @description The provider's signing secret. Stripe and Shopify give you one. For the other kinds leave it out and Hookdrill creates one.
              */
             secret?: string | null;
             /**
@@ -1261,7 +1261,7 @@ export interface components {
             /**
              * Data
              * @default {
-             *       "message": "Hello from Surge"
+             *       "message": "Hello from Hookdrill"
              *     }
              */
             data: {

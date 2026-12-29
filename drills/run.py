@@ -1,4 +1,4 @@
-"""Breaks a running Surge on purpose and checks that no accepted webhook is lost and none is processed twice.
+"""Breaks a running Hookdrill on purpose and checks that no accepted webhook is lost and none is processed twice.
 
     make drill-all                       everything, from an empty system
     python3 drills/run.py redis_down     one drill
@@ -9,7 +9,7 @@ what was sent and accepted  ->  what is in Postgres  ->  what the receiver has d
 Totals are not enough: one lost and one doubled webhook also give the right total.
 
 A drill also has to prove that the fault really hit. A test that passes because nothing was broken proves nothing.
-Needs only Python and Docker. Uses its own compose project (surge-drill), ports and data.
+Needs only Python and Docker. Uses its own compose project (hookdrill-drill), ports and data.
 """
 
 from __future__ import annotations
@@ -35,13 +35,13 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 API, RECEIVER = int(os.environ.get("DRILL_API_PORT", 18000)), int(os.environ.get("DRILL_RECEIVER_PORT", 19000))
-PROJECT = "surge-drill"
+PROJECT = "hookdrill-drill"
 SECRET = "only-used-in-drills"  # noqa: S105
 ENV = os.environ | {
-    "SURGE_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-    "SURGE_BOOTSTRAP_API_KEY": "srg_" + secrets.token_hex(20),
+    "HOOKDRILL_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+    "HOOKDRILL_BOOTSTRAP_API_KEY": "hkd_" + secrets.token_hex(20),
     "RECEIVER_SECRET": "whsec_" + base64.b64encode(secrets.token_bytes(24)).decode(),
-    "SURGE_PORT": str(API),
+    "HOOKDRILL_PORT": str(API),
     "RECEIVER_PORT": str(RECEIVER),
     "OTEL_EXPORTER_OTLP_ENDPOINT": "",
 }
@@ -69,13 +69,13 @@ def worker_log() -> str:
 
 
 def sql(query: str) -> list[list[str]]:
-    out = compose("exec", "-T", "postgres", "psql", "-XAtq", "-F", "\t", "-U", "surge", "-c", query)
+    out = compose("exec", "-T", "postgres", "psql", "-XAtq", "-F", "\t", "-U", "hookdrill", "-c", query)
     return [line.split("\t") for line in out.splitlines()]
 
 
 def call(port: int, method: str, path: str, body: object = None) -> dict:
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
-    headers = {"content-type": "application/json", "authorization": f"Bearer {ENV['SURGE_BOOTSTRAP_API_KEY']}"}
+    headers = {"content-type": "application/json", "authorization": f"Bearer {ENV['HOOKDRILL_BOOTSTRAP_API_KEY']}"}
     c.request(method, path, json.dumps(body) if body is not None else None, headers)
     r = c.getresponse()
     raw = r.read()
@@ -486,14 +486,16 @@ def poison(d: Drill) -> None:
     for i in bad:
         d.sender.send(i, "POISON")
     for rubbish in ("not-an-id", "", "00000000-0000-0000-0000-000000000000"):
-        compose("exec", "-T", "redis", "redis-cli", "XADD", "surge:work", "*", "id", rubbish)
-        compose("exec", "-T", "redis", "redis-cli", "XADD", "surge:work", "*", "delivery_id", rubbish)
+        compose("exec", "-T", "redis", "redis-cli", "XADD", "hookdrill:work", "*", "id", rubbish)
+        compose("exec", "-T", "redis", "redis-cli", "XADD", "hookdrill:work", "*", "delivery_id", rubbish)
     d.sender.stream(good, 100)
     healthy = until("the others are delivered", lambda: len(set(good) - d.delivered()) == 0, 30)
     d.check(healthy < 15, f"the other 200 were finished {healthy:.0f} s after they were sent")
     d.promises()
     d.finish(dead=bad)
-    pending = compose("exec", "-T", "redis", "redis-cli", "XPENDING", "surge:work", "surge-workers").splitlines()[0]
+    pending = compose(
+        "exec", "-T", "redis", "redis-cli", "XPENDING", "hookdrill:work", "hookdrill-workers"
+    ).splitlines()[0]
     d.check(pending == "0", f"the rubbish does not stay in the queue ({pending} messages without confirmation)")
     fail()
     call(API, "POST", "/v1/deliveries/replay", {"source": d.tag, "status": "dead"})
@@ -560,14 +562,14 @@ def bus_replay(d: Drill) -> None:
     before = d.counted()
 
     def replay(consumer: str, *more: str) -> str:
-        return compose("run", "--rm", "--no-deps", "-T", consumer, "surge-consumer", consumer, "replay", *more)
+        return compose("run", "--rm", "--no-deps", "-T", consumer, "hookdrill-consumer", consumer, "replay", *more)
 
     def repeated(consumer: str) -> int:
         """From the metrics of the consumer: how many events it has seen before."""
         read = "import urllib.request as u; print(u.urlopen('http://localhost:9100/metrics').read().decode())"
         page = compose("exec", "-T", consumer, "python", "-c", read)
         found = [
-            line for line in page.splitlines() if line.startswith("surge_bus_events_total") and '"repeated"' in line
+            line for line in page.splitlines() if line.startswith("hookdrill_bus_events_total") and '"repeated"' in line
         ]
         return int(float(found[0].split()[-1])) if found else 0
 
@@ -616,7 +618,7 @@ def system() -> Iterator[None]:
     """An empty system, and nothing left behind."""
     compose("down", "-v", "--remove-orphans", check=False)
     try:
-        print("Starting an empty Surge ...", flush=True)
+        print("Starting an empty Hookdrill ...", flush=True)
         compose("up", "-d", "--build", "--wait")
         # For Docker a worker is "up" as soon as its process exists. On a busy machine it needs seconds more until it
         # takes work, and killing a worker that has none proves nothing.

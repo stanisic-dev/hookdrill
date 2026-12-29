@@ -1,5 +1,7 @@
 # Load test
 
+The project was called Surge when these runs were made, so the raw output still has that name in it.
+
 Two tests: **a million webhooks** at about the rate this machine can take, and a shorter benchmark with more load than it can take.
 
 ## A million webhooks

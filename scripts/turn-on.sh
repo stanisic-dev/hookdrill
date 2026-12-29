@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 case "$1" in
-bus) line='SURGE_BUS_BROKERS=redpanda:9092' ;;
+bus) line='HOOKDRILL_BUS_BROKERS=redpanda:9092' ;;
 monitoring) line='OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318' ;;
 support) line="SUPPORT_API_KEY=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_')" ;;
 *) echo "bus, monitoring or support" >&2; exit 2 ;;

@@ -2,34 +2,34 @@
 rule_files: [rules.yml]
 evaluation_interval: 10m
 # Alerts read what the first group has just calculated. Without a fixed order the numbers change from run to run.
-group_eval_order: [surge-slo, surge-slo-alerts, surge-parts]
+group_eval_order: [hookdrill-slo, hookdrill-slo-alerts, hookdrill-parts]
 tests:
   - name: 0.2 % fail for three days. No emergency, but the budget will not last
     interval: 10m
     input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+998x450" }
-      - { series: 'surge_webhooks_total{source="-",outcome="overloaded"}', values: "0+2x450" }
+      - { series: 'hookdrill_webhooks_total{source="shop",outcome="accepted"}', values: "0+998x450" }
+      - { series: 'hookdrill_webhooks_total{source="-",outcome="overloaded"}', values: "0+2x450" }
     alert_rule_test:
-      - { eval_time: 73h, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
+      - { eval_time: 73h, alertname: HookdrillRefusesWebhooksFast, exp_alerts: [] }
       - eval_time: 73h
-        alertname: SurgeRefusesWebhooksSlow
+        alertname: HookdrillRefusesWebhooksSlow
         exp_alerts:
           - exp_labels: { severity: ticket }
             exp_annotations:
               summary: "Webhooks are not accepted 0.2% of the time, slowly but for days"
-              runbook: docs/runbook.md#surgerefuseswebhooksslow
+              runbook: docs/runbook.md#hookdrillrefuseswebhooksslow
 
   - name: 2 % start late for three days
     interval: 10m
     input_series:
-      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+980x450" }
-      - { series: "surge_first_try_seconds_count", values: "0+1000x450" }
+      - { series: 'hookdrill_first_try_seconds_bucket{le="5.0"}', values: "0+980x450" }
+      - { series: "hookdrill_first_try_seconds_count", values: "0+1000x450" }
     alert_rule_test:
-      - { eval_time: 73h, alertname: SurgeDeliversLateFast, exp_alerts: [] }
+      - { eval_time: 73h, alertname: HookdrillDeliversLateFast, exp_alerts: [] }
       - eval_time: 73h
-        alertname: SurgeDeliversLateSlow
+        alertname: HookdrillDeliversLateSlow
         exp_alerts:
           - exp_labels: { severity: ticket }
             exp_annotations:
               summary: "The first try starts too late 2% of the time, slowly but for days"
-              runbook: docs/runbook.md#surgedeliverslateslow
+              runbook: docs/runbook.md#hookdrilldeliverslateslow

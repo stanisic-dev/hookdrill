@@ -10,7 +10,7 @@ Three problems were urgent. **Both reviewers found all three, independently of e
 
 | | problem | what is different now |
 |---|---|---|
-| 1 | **70 open connections stopped everything.** A stranger who knew the name of a source could open 70 connections, announce 1 MiB each and send nothing. No signature needed. Surge reserved the announced memory, had no time limit, and answered `503` to everybody else. | A body has to arrive within 10 seconds (`408`), and only bytes that have arrived are counted. |
+| 1 | **70 open connections stopped everything.** A stranger who knew the name of a source could open 70 connections, announce 1 MiB each and send nothing. No signature needed. Hookdrill reserved the announced memory, had no time limit, and answered `503` to everybody else. | A body has to arrive within 10 seconds (`408`), and only bytes that have arrived are counted. |
 | 2 | **With the event bus on, one strange text stopped deliveries.** A conversation id cut in the middle of an emoji cannot be stored in Postgres. The delivery was made, its result could not be written, and so it was made again, more often than the limit allows. It took neighbours in the same group with it. | Text that Postgres cannot store is cleaned first. If a result still cannot be written, that delivery becomes a dead letter that says so. |
 | 3 | **Changing a secret could lose the old one.** `make connect` with a new secret could fail for up to 3 seconds because of a cache, and said "run it again". Running it again threw the old secret away, which the Stripe guide promises to keep. | The same secret twice changes nothing, the cache is emptied, and the command waits by itself. |
 
@@ -35,7 +35,7 @@ They compared the published numbers with the raw results, killed a worker during
 
 * **The lists of ids of the million run are not in the repository**, only their count and a fingerprint. They are 1,091,705 lines each, three times. A reader can repeat the run, but cannot check the old one again.
 * **A few numbers in explanations have no stored output**, for example what a profiler showed while looking for a cause. The README says so.
-* **There is no limit of connections per address.** That is left to the [proxy in front](connect.md#let-the-sender-reach-surge).
+* **There is no limit of connections per address.** That is left to the [proxy in front](connect.md#let-the-sender-reach-hookdrill).
 * The million was measured **before** these repairs (commit `5c5a209`). Afterwards the shorter runs were repeated, see [load-test.md](load-test.md).
 
 There was no second round: the repairs were tested, but the two reviewers have not seen them.

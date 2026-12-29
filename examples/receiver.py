@@ -1,11 +1,11 @@
-"""An application that receives webhooks from Surge and does everything right. Copy what you need.
+"""An application that receives webhooks from Hookdrill and does everything right. Copy what you need.
 
 Only the standard library. It checks the signature, does the work once per event although events can arrive more than
-once, and does not let an old event overwrite a newer one. `make example` runs it next to Surge; without Docker:
+once, and does not let an old event overwrite a newer one. `make example` runs it next to Hookdrill; without Docker:
 
-    SURGE_SECRET=whsec_... python3 examples/receiver.py
+    HOOKDRILL_SECRET=whsec_... python3 examples/receiver.py
 
-SURGE_SECRET is the secret of the destination, shown by `make connect`. Without it every request is refused.
+HOOKDRILL_SECRET is the secret of the destination, shown by `make connect`. Without it every request is refused.
 """
 
 import base64
@@ -18,9 +18,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-SECRET = os.environ.get("SURGE_SECRET", "")
+SECRET = os.environ.get("HOOKDRILL_SECRET", "")
 DATABASE = os.environ.get("DATABASE", "example.db")
-MAX_BODY = 1024 * 1024  # Surge sends at most this much
+MAX_BODY = 1024 * 1024  # Hookdrill sends at most this much
 
 
 def signature_is_right(headers, body: bytes) -> bool:
@@ -94,14 +94,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.answer(400, {"error": "not JSON"})
         result = handle(self.headers["webhook-id"], event)
+        source = self.headers.get("hookdrill-source", "-")
         print(
-            f"{self.headers['webhook-id']} {self.headers.get('surge-source', '-')} {event.get('type', '-')}: {result}",
+            f"{self.headers['webhook-id']} {source} {event.get('type', '-')}: {result}",
             flush=True,
         )
         return self.answer(200, {"result": result})
 
     def do_GET(self) -> None:
-        """For the receiver check of Surge: how often was the work of each event done? Leave it out in production."""
+        """For the receiver check of Hookdrill: how often was the work of each event done? Not for production."""
         url = urlsplit(self.path)
         if url.path != "/webhook-effects":
             return self.answer(404, {"error": "not found"})
@@ -137,6 +138,6 @@ class Server(ThreadingHTTPServer):
 if __name__ == "__main__":
     host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "3000"))
     if not SECRET:
-        print("SURGE_SECRET is not set: every webhook will be refused with 401", flush=True)
+        print("HOOKDRILL_SECRET is not set: every webhook will be refused with 401", flush=True)
     print(f"listening on http://{host}:{port}/webhooks", flush=True)
     Server((host, port), Handler).serve_forever()

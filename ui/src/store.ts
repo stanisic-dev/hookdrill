@@ -7,7 +7,7 @@ import { type Change, type LinkState, LiveConnection, type Second, type Stats } 
 const ROWS = 60;
 const SECONDS = 120;
 
-export type Surge = {
+export type Hookdrill = {
   api: Api;
   link: LinkState;
   server: string;
@@ -25,17 +25,17 @@ export type Surge = {
   subscribe: (f: (changes: Change[] | null) => void) => () => void;
 };
 
-export const SurgeContext = createContext<Surge | null>(null);
+export const HookdrillContext = createContext<Hookdrill | null>(null);
 
-export function useSurge(): Surge {
-  const s = useContext(SurgeContext);
-  if (!s) throw new Error("used outside of SurgeContext");
+export function useHookdrill(): Hookdrill {
+  const s = useContext(HookdrillContext);
+  if (!s) throw new Error("used outside of HookdrillContext");
   return s;
 }
 
 export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function useSurgeStore(key: string, refused: () => void): Surge {
+export function useHookdrillStore(key: string, refused: () => void): Hookdrill {
   const api = useMemo(() => new Api(key, refused), [key, refused]);
   const [link, setLink] = useState<LinkState>("connecting");
   const [server, setServer] = useState("");
@@ -138,7 +138,7 @@ export function useSurgeStore(key: string, refused: () => void): Surge {
 
 /** Reads something and reads it again when `wanted` says that a live change matters, but not more often than `everyMs`. */
 export function useFresh<T>(read: (signal: AbortSignal) => Promise<T>, wanted: (c: Change) => boolean, everyMs = 1500) {
-  const { subscribe } = useSurge();
+  const { subscribe } = useHookdrill();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wantedNow = useRef(wanted);

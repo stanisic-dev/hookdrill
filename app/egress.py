@@ -3,7 +3,7 @@
 SSRF (server-side request forgery): somebody registers http://169.254.169.254/ or http://redis:6379/ as a
 destination and makes OUR server talk to machines they cannot reach themselves. Rules here:
 
-- https only, except for hosts the operator listed in SURGE_EGRESS_ALLOW;
+- https only, except for hosts the operator listed in HOOKDRILL_EGRESS_ALLOW;
 - the host name is resolved by us, EVERY returned address must be public, and we connect to the checked address
   itself. Checking the name and letting the HTTP client resolve it again would leave a gap: DNS could
   answer differently the second time ("DNS rebinding");
@@ -40,7 +40,7 @@ class NoConnection(Exception):
 
 
 class Allow:
-    """SURGE_EGRESS_ALLOW: host names ("receiver") and networks ("10.0.0.0/8"), comma-separated."""
+    """HOOKDRILL_EGRESS_ALLOW: host names ("receiver") and networks ("10.0.0.0/8"), comma-separated."""
 
     def __init__(self, spec: str) -> None:
         self.hosts: set[str] = set()
@@ -80,7 +80,7 @@ def check_ip(address: str, host: str, allow: Allow) -> None:
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:  # includes cloud metadata, 169.254.169.254
         raise BlockedDestination(f"{host} resolves to {ip}, which is never allowed")
     if not is_public(address) and host.lower() not in allow.hosts and not allow.net(ip):
-        raise BlockedDestination(f"{host} resolves to the non-public address {ip} (see SURGE_EGRESS_ALLOW)")
+        raise BlockedDestination(f"{host} resolves to the non-public address {ip} (see HOOKDRILL_EGRESS_ALLOW)")
 
 
 def _is_ip(host: str) -> bool:
@@ -111,7 +111,7 @@ def check_url(url: str, allow: Allow) -> None:
         check_ip(host, host, allow)
         trusted = trusted or allow.net(ip)
     if u.scheme == "http" and not trusted:
-        raise BlockedDestination("plain http is only allowed for hosts in SURGE_EGRESS_ALLOW")
+        raise BlockedDestination("plain http is only allowed for hosts in HOOKDRILL_EGRESS_ALLOW")
 
 
 class Guard(AbstractResolver):

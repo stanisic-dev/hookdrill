@@ -4,7 +4,7 @@ import { Chart } from "./Chart";
 import { Icon, type IconName } from "./icons";
 import type { LabRun, Worker } from "./live";
 import { Action, count, DeliveryTable, Empty, Loading, Panel, Pill, Problem } from "./parts";
-import { useSurge } from "./store";
+import { useHookdrill } from "./store";
 
 const SCENARIO_ICON: Record<string, IconName> = {
   burst: "burst",
@@ -16,7 +16,7 @@ const SCENARIO_ICON: Record<string, IconName> = {
 };
 
 export function LivePage() {
-  const { stats, seconds, live, unlisted, link, lab, error, reload } = useSurge();
+  const { stats, seconds, live, unlisted, link, lab, error, reload } = useHookdrill();
   const now = seconds.at(-1);
   const alive = stats?.workers?.filter((w) => w.state === "alive").length ?? null;
   return (
@@ -137,7 +137,7 @@ function Workers({ workers }: { workers: Worker[] | undefined }) {
 }
 
 function Practice({ lab, run }: { lab: Lab; run: LabRun | null }) {
-  const { api, sources, destinations } = useSurge();
+  const { api, sources, destinations } = useHookdrill();
   const [chosen, setChosen] = useState("");
   const prefix = lab.receiver?.url.replace(/hook$/, "") ?? "";
   const isTest = (id: string) => destinations?.find((d) => d.id === id)?.url?.startsWith(prefix) ?? false;

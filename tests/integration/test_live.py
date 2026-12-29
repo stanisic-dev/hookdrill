@@ -153,7 +153,7 @@ async def test_after_too_long_the_client_is_told_to_read_the_state(env: Env, two
 
 
 async def test_who_may_connect(env: Env, two: tuple[Api, Api]) -> None:
-    for first in ('{"key": "srg_wrong"}', "not json", "[]", "{}"):
+    for first in ('{"key": "hkd_wrong"}', "not json", "[]", "{}"):
         ws = await websockets.connect(two[0].url)
         await ws.send(first)
         assert await close_code(ws) == live.UNAUTHORIZED, first

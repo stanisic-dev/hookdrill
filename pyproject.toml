@@ -1,5 +1,5 @@
 [project]
-name = "surge"
+name = "hookdrill"
 version = "0.2.0"
 description = "Self-hosted webhook gateway: verify, store, forward with retries, inspect and replay."
 readme = "README.md"
@@ -45,11 +45,11 @@ dev = [
 ]
 
 [project.scripts]
-surge-worker = "app.worker:main"
-surge-sim = "app.simulator:main"
-surge-migrate = "app.db:main"
-surge-relay = "app.relay:main"
-surge-consumer = "app.bus_consumers:main"
+hookdrill-worker = "app.worker:main"
+hookdrill-sim = "app.simulator:main"
+hookdrill-migrate = "app.db:main"
+hookdrill-relay = "app.relay:main"
+hookdrill-consumer = "app.bus_consumers:main"
 
 [build-system]
 requires = ["setuptools>=69"]

@@ -10,19 +10,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export APIS=${APIS:-4} WORKERS=${WORKERS:-4} PG_CPUS=${PG_CPUS:-4.0} PG_MEMORY=${PG_MEMORY:-2G} RECEIVER_MEMORY=3G
-export SURGE_BACKOFF_BASE_S=0.5 SURGE_BACKOFF_CAP_S=10
-P=surgemillion
+export HOOKDRILL_BACKOFF_BASE_S=0.5 HOOKDRILL_BACKOFF_CAP_S=10
+P=hookdrillmillion
 RES=$PWD/loadtest/results/million; mkdir -p "$RES"
 W=$(mktemp -d); chmod 755 "$W"
 rand() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
-SURGE_ENCRYPTION_KEY=$(rand | tr '+/' '-_')
+HOOKDRILL_ENCRYPTION_KEY=$(rand | tr '+/' '-_')
 RECEIVER_SECRET=whsec_$(rand)
-SURGE_BOOTSTRAP_API_KEY=srg_$(rand | tr '+/' '-_' | tr -d '=')
-export SURGE_ENCRYPTION_KEY RECEIVER_SECRET SURGE_BOOTSTRAP_API_KEY
+HOOKDRILL_BOOTSTRAP_API_KEY=hkd_$(rand | tr '+/' '-_' | tr -d '=')
+export HOOKDRILL_ENCRYPTION_KEY RECEIVER_SECRET HOOKDRILL_BOOTSTRAP_API_KEY
 DC=(docker compose --env-file /dev/null -p "$P" -f docker-compose.yml -f loadtest/compose.bench.yml)
 stop() { "${DC[@]}" down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap 'stop; rm -rf "$W"' EXIT
-sql() { "${DC[@]}" exec -T postgres psql -XAtq -F ' ' -U surge -c "$1"; }
+sql() { "${DC[@]}" exec -T postgres psql -XAtq -F ' ' -U hookdrill -c "$1"; }
 call() { docker run --rm --network "${P}_default" curlimages/curl:8.10.1 -fsS "$@"; }
 open_deliveries() { sql "SELECT count(*) FROM deliveries WHERE status IN ('pending','queued','delivering','retrying')"; }
 pressure() { sed -n 's/^some.*total=//p' /proc/pressure/cpu; }  # microseconds in which something waited for a CPU
@@ -48,12 +48,12 @@ one() {  # mode name rate count
   rm -rf "$out"; mkdir "$out"; chmod 777 "$out"
   [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge $((15 + count / 50000)) ] || { echo "not enough free disk" >&2; exit 2; }
   stop
-  SURGE_MAX_BACKLOG=$backlog "${DC[@]}" up -d --build --wait postgres redis api worker receiver lb >"$W/up.log" 2>&1 || { tail -20 "$W/up.log" >&2; exit 2; }
+  HOOKDRILL_MAX_BACKLOG=$backlog "${DC[@]}" up -d --build --wait postgres redis api worker receiver lb >"$W/up.log" 2>&1 || { tail -20 "$W/up.log" >&2; exit 2; }
   call -X POST "http://receiver:9000/fail?rate=0.05" >/dev/null   # 5 % of the deliveries fail, so there are always retries
   [ "$mode" = split ] && "${DC[@]}" stop worker >/dev/null 2>&1
   before=$(cpu) press=$(pressure) start=$(date +%s%N)
   docker run --rm --network "${P}_default" -v "$PWD/loadtest:/lt:ro" -v "$out:/out" -e BASE=http://lb:8080 \
-    -e API_KEY="$SURGE_BOOTSTRAP_API_KEY" -e RECEIVER_SECRET="$RECEIVER_SECRET" -e RUN="m$(date +%s)" -e RATE="$rate" -e DURATION="${seconds}s" \
+    -e API_KEY="$HOOKDRILL_BOOTSTRAP_API_KEY" -e RECEIVER_SECRET="$RECEIVER_SECRET" -e RUN="m$(date +%s)" -e RATE="$rate" -e DURATION="${seconds}s" \
     -e MAX_REFUSED=0.01 -e P95_MS=2000 -e VUS=600 -e MAXVUS=2000 -e LOG_IDS=1 \
     grafana/k6:0.54.0 run --quiet --console-output /out/run-ids.log --log-format raw --summary-export /out/k6.json /lt/k6.js >"$W/k6.log" 2>&1 || code=$?
   [ $code = 0 ] || [ $code = 99 ] || { tail -20 "$W/k6.log" >&2; exit 2; }   # 99 = a limit was crossed, the numbers are still good
@@ -77,7 +77,7 @@ PY
   sql "SELECT 'out', floor(extract(epoch FROM finished_at - (SELECT min(started_at) FROM delivery_attempts)) / 60)::int FROM deliveries WHERE finished_at IS NOT NULL" | sort | uniq -c >> "$out/minutes.txt"
   sql "SELECT json_build_object('receiving_s', (SELECT extract(epoch FROM max(received_at) - min(received_at)) FROM events),
       'forwarding_s', (SELECT extract(epoch FROM max(finished_at)) FROM deliveries) - (SELECT extract(epoch FROM min(started_at)) FROM delivery_attempts),
-      'attempts', (SELECT count(*) FROM delivery_attempts), 'database_bytes', pg_database_size('surge'),
+      'attempts', (SELECT count(*) FROM delivery_attempts), 'database_bytes', pg_database_size('hookdrill'),
       'end_to_end_s', (SELECT json_build_object('p50', percentile_cont(0.5) WITHIN GROUP (ORDER BY s), 'p95', percentile_cont(0.95) WITHIN GROUP (ORDER BY s), 'max', max(s))
                        FROM (SELECT extract(epoch FROM finished_at - created_at) AS s FROM deliveries) x))" > "$out/db.json"
   python3 loadtest/reconcile.py "$out" > "$out/reconcile.json" || true

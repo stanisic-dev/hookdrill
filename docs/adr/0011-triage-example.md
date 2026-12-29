@@ -8,4 +8,4 @@
 
 **Cost.** A second kind of destination in the code. **When I would choose otherwise:** as soon as it needs its own features, it becomes a separate application that receives webhooks like any other.
 
-**Later.** That moment came with the support agent: it needs a database of its own, an approval and other packages. So it is a separate application in [support/](../../support) that receives webhooks from Surge like any other ([0028](0028-langgraph.md)).
+**Later.** That moment came with the support agent: it needs a database of its own, an approval and other packages. So it is a separate application in [support/](../../support) that receives webhooks from Hookdrill like any other ([0028](0028-langgraph.md)).
