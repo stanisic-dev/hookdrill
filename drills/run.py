@@ -15,6 +15,7 @@ Needs only Python and Docker. Uses its own compose project (surge-drill), ports 
 from __future__ import annotations
 
 import base64
+import bisect
 import contextlib
 import hashlib
 import hmac
@@ -165,7 +166,7 @@ class Sender:
             done.set()
             t.join()
 
-    def flood(self, ids: list[str], per_second: float, processes: int = 4) -> None:
+    def flood(self, ids: list[str], per_second: float, processes: int = 6) -> None:
         """Like stream(), from several processes: one Python process is too slow to send a real spike."""
         with ProcessPoolExecutor(processes) as pool:
             parts = [
@@ -465,19 +466,19 @@ def poison(d: Drill) -> None:
 
 
 def spike_10x(d: Drill) -> None:
-    """20 webhooks per second, then 200 for ten seconds, then 20 again."""
+    """20 webhooks per second, then more than 200 for ten seconds, then 20 again."""
     d.setup()
     fail("?delay=0.1")
-    ids = d.make_ids(2200)
+    ids = d.make_ids(2600)
     d.sender.stream(ids[:100], 20)
     calm = sorted(d.sender.ms)
-    d.sender.flood(ids[100:2100], 200)
-    spike, peak = sorted(d.sender.started[100:]), sorted(d.sender.ms[len(calm) :])
-    d.sender.stream(ids[2100:], 20)
+    d.sender.flood(ids[100:2500], 240)
+    starts, peak = sorted(d.sender.started[100:]), sorted(d.sender.ms[len(calm) :])
+    d.sender.stream(ids[2500:], 20)
     d.promises()
-    seconds = spike[-1] - spike[0]
-    rate = len(spike) / seconds
-    d.check(rate > 150, f"the fault was real: {rate:.0f} per second for {seconds:.0f} s, before it 20")
+    # The best 5 seconds: on a busy machine the sender itself can stand still for a moment, and then catches up.
+    rate = max(bisect.bisect_right(starts, t + 5) - i for i, t in enumerate(starts)) / 5
+    d.check(rate >= 200, f"the fault was real: {rate:.0f} per second for 5 s, before it 20")
     p95 = [round(x[int(len(x) * 0.95)]) for x in (calm, peak) if x]
     d.say(f"p95 of accepted requests: {p95[0]} ms before, {p95[-1]} ms in the spike")
     d.finish()
