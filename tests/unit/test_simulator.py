@@ -189,6 +189,19 @@ async def test_a_public_host_must_prove_ownership_before_anything_is_sent(serve,
     assert "the limit for this target" in report.text() and report.status == "passed"
 
 
+async def test_without_a_home_directory_only_local_targets_work(serve, monkeypatch, tmp_path):
+    """`make simulate` runs in a container whose user has no home directory."""
+    monkeypatch.delenv("SURGE_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "missing"))
+    assert simulator.own_key() == ""
+    host = Host()
+    base = await serve(host)
+    monkeypatch.setattr(simulator, "is_public", lambda address: True)
+    with pytest.raises(NotAllowed, match="SURGE_ENCRYPTION_KEY"):
+        await simulate(f"{base}/hook", SourceKind.generic, SECRET, allow=Allow("localhost"), key="", only=["valid"])
+    assert host.paths == []
+
+
 def test_the_token_belongs_to_one_host_and_one_key():
     tokens = {
         simulator.challenge_token(k, u)

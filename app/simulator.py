@@ -81,6 +81,8 @@ async def permitted(sender: Sender, url: str, key: str) -> Limits:
     # resolve() has already refused private addresses that the operator did not allow.
     if all(not is_public(a["host"]) for a in found):
         return LOCAL
+    if not key:
+        raise NotAllowed("a public host needs a private key for the proof of ownership: set SURGE_ENCRYPTION_KEY")
     token, where = challenge_token(key, url), origin(url) + CHALLENGE_PATH
     try:
         res = await sender.request("GET", where, {}, None, 10)
@@ -670,11 +672,14 @@ def own_key() -> str:
     if key := os.environ.get("SURGE_ENCRYPTION_KEY"):
         return key
     path = pathlib.Path.home() / ".surge-simulator-key"
-    if not path.exists():
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(secrets.token_hex(32))
-    return path.read_text().strip()
+    try:
+        if not path.exists():
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(secrets.token_hex(32))
+        return path.read_text().strip()
+    except OSError:  # e.g. a container user without a home directory
+        return ""  # good enough for local targets; permitted() refuses all others
 
 
 def main() -> int:
