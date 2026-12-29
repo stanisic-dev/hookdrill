@@ -86,6 +86,7 @@ test("dead letters are replayed from the screen and arrive", async ({ page, requ
   await page.getByTitle("Start: Receiver rejects some").click();
   await expect(page.getByTestId("run")).toContainText("7 delivered, 3 dead", { timeout: 40_000 });
   await page.getByRole("link", { name: "Replay the dead letters" }).click();
+  await expect(page.getByRole("heading", { name: "Dead letters" })).toBeVisible();
   await page.getByRole("combobox", { name: "From source", exact: true }).selectOption(source.name);
   await expect(page.getByRole("cell", { name: "Dead letter" })).toHaveCount(3);
   await page.getByRole("button", { name: "Replay these" }).click();
@@ -95,6 +96,7 @@ test("dead letters are replayed from the screen and arrive", async ({ page, requ
   await expect(page.getByText("Nothing matches these filters")).toBeVisible();
 
   await page.getByRole("link", { name: "Deliveries", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Deliveries", exact: true })).toBeVisible(); // both pages have the filter
   await page.getByRole("combobox", { name: "From source", exact: true }).selectOption(source.name);
   await expect(page.getByRole("cell", { name: "Delivered" })).toHaveCount(10);
   await page.getByRole("row").filter({ hasText: "round 2" }).first().getByRole("link").click();
