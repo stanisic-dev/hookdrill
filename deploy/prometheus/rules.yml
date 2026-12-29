@@ -1,0 +1,157 @@
+# What Surge promises (SLO), how fast it is using up the allowed failures, and when to wake somebody up.
+# Tested: make alerts. What to do when one fires: docs/runbook.md. Why these numbers: docs/adr/0018-slo-and-alerts.md.
+#
+# SLO 1, accepting: 99.9 % of webhooks are stored, over 30 days.
+#   Bad = our fault: error, overloaded, backpressure. A wrong signature or an unknown address is the sender's mistake.
+# SLO 2, first try: for 99 % of deliveries the first request to the destination starts within 5 s.
+#   Everything after that depends on the destination, so it is not a promise of Surge.
+#
+# Burn rate = error ratio / allowed error ratio. 1 = the budget lasts exactly 30 days. 14.4 = 2 % of it is gone in an hour.
+# Each alert looks at two windows: the long one says "this matters", the short one "it is still happening".
+groups:
+  - name: surge-slo
+    rules:
+      - record: surge:ingest_errors:ratio_rate5m
+        expr: |
+          sum(rate(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[5m]))
+          / sum(rate(surge_webhooks_total{outcome=~"accepted|duplicate|error|overloaded|backpressure"}[5m]))
+      - record: surge:ingest_errors:ratio_rate30m
+        expr: |
+          sum(rate(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[30m]))
+          / sum(rate(surge_webhooks_total{outcome=~"accepted|duplicate|error|overloaded|backpressure"}[30m]))
+      - record: surge:ingest_errors:ratio_rate1h
+        expr: |
+          sum(rate(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[1h]))
+          / sum(rate(surge_webhooks_total{outcome=~"accepted|duplicate|error|overloaded|backpressure"}[1h]))
+      - record: surge:ingest_errors:ratio_rate6h
+        expr: |
+          sum(rate(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[6h]))
+          / sum(rate(surge_webhooks_total{outcome=~"accepted|duplicate|error|overloaded|backpressure"}[6h]))
+      - record: surge:ingest_errors:ratio_rate3d
+        expr: |
+          sum(rate(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[3d]))
+          / sum(rate(surge_webhooks_total{outcome=~"accepted|duplicate|error|overloaded|backpressure"}[3d]))
+      - record: surge:delivery_late:ratio_rate5m
+        expr: |
+          1 - sum(rate(surge_first_try_seconds_bucket{le="5.0"}[5m])) / sum(rate(surge_first_try_seconds_count[5m]))
+      - record: surge:delivery_late:ratio_rate30m
+        expr: |
+          1 - sum(rate(surge_first_try_seconds_bucket{le="5.0"}[30m])) / sum(rate(surge_first_try_seconds_count[30m]))
+      - record: surge:delivery_late:ratio_rate1h
+        expr: |
+          1 - sum(rate(surge_first_try_seconds_bucket{le="5.0"}[1h])) / sum(rate(surge_first_try_seconds_count[1h]))
+      - record: surge:delivery_late:ratio_rate6h
+        expr: |
+          1 - sum(rate(surge_first_try_seconds_bucket{le="5.0"}[6h])) / sum(rate(surge_first_try_seconds_count[6h]))
+      - record: surge:delivery_late:ratio_rate3d
+        expr: |
+          1 - sum(rate(surge_first_try_seconds_bucket{le="5.0"}[3d])) / sum(rate(surge_first_try_seconds_count[3d]))
+
+  - name: surge-slo-alerts
+    rules:
+      - alert: SurgeRefusesWebhooksFast
+        # "and more than 10": at 5 webhooks an hour, one failure is 20 % and no reason to wake anybody.
+        expr: |
+          (surge:ingest_errors:ratio_rate1h > 14.4 * 0.001 and surge:ingest_errors:ratio_rate5m > 14.4 * 0.001
+           or surge:ingest_errors:ratio_rate6h > 6 * 0.001 and surge:ingest_errors:ratio_rate30m > 6 * 0.001)
+          and on() sum(increase(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[1h])) > 10
+        labels: { severity: page }
+        annotations:
+          summary: "Webhooks are not accepted {{ $value | humanizePercentage }} of the time"
+          runbook: docs/runbook.md#surgerefuseswebhooksfast
+      - alert: SurgeRefusesWebhooksSlow
+        expr: |
+          surge:ingest_errors:ratio_rate3d > 0.001 and surge:ingest_errors:ratio_rate6h > 0.001
+          and on() sum(increase(surge_webhooks_total{outcome=~"error|overloaded|backpressure"}[6h])) > 10
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Webhooks are not accepted {{ $value | humanizePercentage }} of the time, slowly but for days"
+          runbook: docs/runbook.md#surgerefuseswebhooksslow
+      - alert: SurgeDeliversLateFast
+        # "and more than 10": at 5 webhooks an hour, one failure is 20 % and no reason to wake anybody.
+        expr: |
+          (surge:delivery_late:ratio_rate1h > 14.4 * 0.01 and surge:delivery_late:ratio_rate5m > 14.4 * 0.01
+           or surge:delivery_late:ratio_rate6h > 6 * 0.01 and surge:delivery_late:ratio_rate30m > 6 * 0.01)
+          and on() (sum(increase(surge_first_try_seconds_count[1h])) - sum(increase(surge_first_try_seconds_bucket{le="5.0"}[1h]))) > 10
+        labels: { severity: page }
+        annotations:
+          summary: "The first try starts too late {{ $value | humanizePercentage }} of the time"
+          runbook: docs/runbook.md#surgedeliverslatefast
+      - alert: SurgeDeliversLateSlow
+        expr: |
+          surge:delivery_late:ratio_rate3d > 0.01 and surge:delivery_late:ratio_rate6h > 0.01
+          and on() (sum(increase(surge_first_try_seconds_count[6h])) - sum(increase(surge_first_try_seconds_bucket{le="5.0"}[6h]))) > 10
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The first try starts too late {{ $value | humanizePercentage }} of the time, slowly but for days"
+          runbook: docs/runbook.md#surgedeliverslateslow
+
+  # The ratios above say nothing when nothing is measured: a dead API counts no errors, and dead workers start no tries.
+  - name: surge-parts
+    rules:
+      - alert: SurgeApiDown
+        expr: (sum(up{job="api"} == 1) or vector(0)) < 1
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "No API process answers. Webhooks are lost if the senders do not repeat them"
+          runbook: docs/runbook.md#surgeapidown
+      - alert: SurgeNoWorkers
+        expr: (sum(up{job="worker"} == 1) or vector(0)) < 1
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "No worker is running. Webhooks are stored, but nothing is delivered"
+          runbook: docs/runbook.md#surgenoworkers
+      - alert: SurgeRedisDown
+        expr: max(surge_redis_up) < 1
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "No process reaches Redis. Webhooks are stored, but nothing is delivered"
+          runbook: docs/runbook.md#surgeredisdown
+      - alert: SurgeQueueStuck
+        expr: |
+          max(surge_queue_depth{part="lag"}) > 0
+          and on() sum(rate(surge_delivery_attempts_total[5m])) == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "Deliveries are waiting and workers are running, but nothing moves"
+          runbook: docs/runbook.md#surgequeuestuck
+      - alert: SurgeQueueGrows
+        expr: |
+          max(surge_queue_depth{part="lag"}) > 1000
+          and on() deriv(max(surge_queue_depth{part="lag"})[10m:15s]) > 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $value }} deliveries are waiting and it is getting worse. At SURGE_MAX_BACKLOG new webhooks are refused"
+          runbook: docs/runbook.md#surgequeuegrows
+      - alert: SurgeDeadLetters
+        expr: sum(increase(surge_dead_total[15m])) > 5
+        for: 0m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $value | humanize }} deliveries were given up in 15 minutes"
+          runbook: docs/runbook.md#surgedeadletters
+      - alert: SurgeDestinationsFail
+        expr: |
+          sum(rate(surge_delivery_attempts_total{outcome=~"retry|dead"}[10m]))
+          / sum(rate(surge_delivery_attempts_total{outcome=~"delivered|retry|dead"}[10m])) > 0.5
+          and on() sum(increase(surge_delivery_attempts_total{outcome=~"retry|dead"}[10m])) > 20
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the tries fail"
+          runbook: docs/runbook.md#surgedestinationsfail
+      - alert: SurgeWorkersCrash
+        # max, not sum: with many workers one update would already look like a crash loop.
+        expr: max(changes(process_start_time_seconds{job="worker"}[15m])) > 2
+        for: 0m
+        labels: { severity: ticket }
+        annotations:
+          summary: "One worker was restarted {{ $value }} times in 15 minutes"
+          runbook: docs/runbook.md#surgeworkerscrash
