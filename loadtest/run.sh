@@ -65,12 +65,16 @@ k6run overload1000 1000 1m 1 2000; measure overload1000
 # 5) backpressure: workers stopped, the backlog reaches its limit (2000) and the API must refuse
 "${DC[@]}" stop worker
 k6run backpressure 400 30s 1 2000; measure backpressure
-# 6) recovery: workers back; time until nothing is waiting (polled about every second)
-BACKLOG=$(open_deliveries); T0=$(date +%s.%N)
+# 6) recovery: workers back; how long until nothing is waiting. The times come from Postgres: asking from outside
+# takes seconds on a busy machine and would be counted as slowness of Surge.
+BACKLOG=$(open_deliveries); T0=$(date +%s)
 "${DC[@]}" start worker
 for _ in $(seq 1 300); do [ "$(open_deliveries)" = "0" ] && break; sleep 0.5; done
-T1=$(date +%s.%N)
-python3 -c "b=$BACKLOG; s=$T1-$T0; print('{\"backlog\": %d, \"seconds\": %.1f, \"per_s\": %.1f}' % (b, s, b/s))" | tee "$OUT/recovery.json"
+"${DC[@]}" exec -T postgres psql -XAtq -U surge -c "
+  SELECT json_build_object('backlog', $BACKLOG, 'seconds_until_first_try', round(first - $T0, 1), 'seconds_from_first_try_to_last_delivery', round(last - first, 1),
+    'per_s', round($BACKLOG / (last - first), 1))
+  FROM (SELECT extract(epoch FROM min(started_at)) AS first FROM delivery_attempts WHERE started_at > to_timestamp($T0)) a,
+       (SELECT extract(epoch FROM max(finished_at)) AS last FROM deliveries) d" | tee "$OUT/recovery.json"
 # 7) every accepted webhook must have arrived: compare the ids on all three sides
 "${DC[@]}" exec -T postgres psql -XAtq -F ' ' -U surge \
   -c "SELECT e.external_id, replace(e.id::text, '-', ''), d.status FROM events e JOIN deliveries d ON d.event_id=e.id" > "$OUT/postgres-ids.log"

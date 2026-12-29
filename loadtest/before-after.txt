@@ -1,0 +1,13 @@
+$ loadtest/compare.sh ccd4a1e 6be3880 1000 3   # 2026-12-29
+{"run": "old", "commit": "ccd4a1e", "accepted_per_s": 78, "p50_ms": 1469, "p95_ms": 3588, "refused": 23890, "errors": 0, "not_sent": 3627, "postgres_cpu_ms_per_webhook": 12.49, "host_cpu_pressure": "59.21"}
+{"run": "new", "commit": "6be3880", "accepted_per_s": 618, "p50_ms": 542, "p95_ms": 1485, "refused": 3657, "errors": 0, "not_sent": 5590, "postgres_cpu_ms_per_webhook": 1.74, "host_cpu_pressure": "63.82"}
+{"run": "new+pgbouncer", "commit": "6be3880", "accepted_per_s": 429, "p50_ms": 876, "p95_ms": 2029, "refused": 7441, "errors": 0, "not_sent": 8832, "postgres_cpu_ms_per_webhook": 1.73, "host_cpu_pressure": "66.91"}
+{"run": "old", "commit": "ccd4a1e", "accepted_per_s": 61, "p50_ms": 2159, "p95_ms": 3691, "refused": 19057, "errors": 0, "not_sent": 8889, "postgres_cpu_ms_per_webhook": 14.19, "host_cpu_pressure": "63.83"}
+{"run": "new", "commit": "6be3880", "accepted_per_s": 459, "p50_ms": 733, "p95_ms": 2505, "refused": 6810, "errors": 0, "not_sent": 8495, "postgres_cpu_ms_per_webhook": 2.05, "host_cpu_pressure": "62.30"}
+{"run": "new+pgbouncer", "commit": "6be3880", "accepted_per_s": 625, "p50_ms": 532, "p95_ms": 1714, "refused": 4879, "errors": 0, "not_sent": 5561, "postgres_cpu_ms_per_webhook": 1.54, "host_cpu_pressure": "54.97"}
+{"run": "old", "commit": "ccd4a1e", "accepted_per_s": 95, "p50_ms": 1227, "p95_ms": 3019, "refused": 23910, "errors": 0, "not_sent": 2904, "postgres_cpu_ms_per_webhook": 11.57, "host_cpu_pressure": "54.25"}
+{"run": "new", "commit": "6be3880", "accepted_per_s": 598, "p50_ms": 579, "p95_ms": 1516, "refused": 3665, "errors": 0, "not_sent": 6800, "postgres_cpu_ms_per_webhook": 1.56, "host_cpu_pressure": "56.40"}
+{"run": "new+pgbouncer", "commit": "6be3880", "accepted_per_s": 547, "p50_ms": 662, "p95_ms": 1704, "refused": 3694, "errors": 0, "not_sent": 8912, "postgres_cpu_ms_per_webhook": 1.64, "host_cpu_pressure": "57.61"}
+median old: accepted_per_s 78, p50_ms 1469, p95_ms 3588, postgres_cpu_ms_per_webhook 12.49
+median new: accepted_per_s 598, p50_ms 579, p95_ms 1516, postgres_cpu_ms_per_webhook 1.74
+median new+pgbouncer: accepted_per_s 547, p50_ms 662, p95_ms 1714, postgres_cpu_ms_per_webhook 1.64

@@ -34,12 +34,14 @@ print("|---" + "|---:" * (len(HEAD) - 1) + "|")
 for name, rate in SCENARIOS:
     k6 = json.loads((R / f"{name}-k6.json").read_text())["metrics"]
     prom = json.loads((R / f"{name}-prom.json").read_text())
+    # How long k6 was sending. The Prometheus window is longer: it contains the start and the end of the container.
+    seconds = k6["iterations"]["count"] / k6["iterations"]["rate"]
     counters = ("refused_503", "unexpected_errors", "dropped_iterations")
     missed = any(v for m in k6.values() for v in m.get("thresholds", {}).values())  # k6 exports true = crossed
     cells = [
         name + (" (**limit missed**)" if missed else ""),
         str(rate),
-        f"{k6['accepted_202']['count'] / prom['load_seconds']:.0f}",
+        f"{k6['accepted_202']['count'] / seconds:.0f}",
         *(f"{int(k6.get(c, {}).get('count', 0)):,}" for c in counters),
         ms(k6["accepted_ms"]["med"]),
         ms(k6["accepted_ms"]["p(95)"]),

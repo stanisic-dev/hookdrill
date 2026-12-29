@@ -1,0 +1,176 @@
+python3 drills/run.py
+Starting an empty Surge ...
+
+== worker_killed: SIGKILL for one of two workers while it is delivering.
+     5.1s  killed one worker (SIGKILL), its deliveries are half done
+   ok     every accepted id is stored (304 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+     8.7s  sender: 0 ids sent again
+    13.8s  all deliveries finished after 5 s
+    16.2s  the slowest one took 10 s: abandoned after 0 s, success after 9 s (reconciler has helped 0 times so far)
+   ok     sent = stored (304 and 304 ids)
+   ok     stored = finished (304 and 304 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (304 and 304 ids)
+   ok     no work was done twice
+   ok     the fault was real: 35 deliveries were taken over from the dead worker
+    17.9s  the receiver has seen 34 requests a second time and ignored them: this is at-least-once
+PASS worker_killed
+
+== api_killed: SIGKILL for the API while webhooks come in: some are stored, but nobody told the sender or the queue.
+     4.4s  killed the API (SIGKILL)
+   ok     every accepted id is stored (222 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: 378 ids without any answer
+    14.1s  3 of them had been stored: the sender cannot know which
+    17.2s  sender: 378 ids sent again
+    24.8s  all deliveries finished after 8 s
+    26.7s  the slowest one took 21 s: success after 21 s (reconciler has helped 1 times so far)
+   ok     sent = stored (600 and 600 ids)
+   ok     stored = finished (600 and 600 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (600 and 600 ids)
+   ok     no work was done twice
+PASS api_killed
+
+== redis_down: Redis is gone for 30 seconds. Webhooks must still be accepted, and delivered later.
+     5.0s  Redis is down
+    37.3s  Redis is back after 30 s
+   ok     every accepted id is stored (742 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     accepted while Redis was down: 600 of about 600
+    40.5s  sender: 0 ids sent again
+    62.1s  all deliveries finished after 22 s
+    64.6s  the slowest one took 42 s: success after 39 s (reconciler has helped 3 times so far)
+   ok     sent = stored (742 and 742 ids)
+   ok     stored = finished (742 and 742 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (742 and 742 ids)
+   ok     no work was done twice
+PASS redis_down
+
+== db_slow: Postgres gets 5 % of a CPU, then does not answer at all for 12 seconds.
+     5.0s  Postgres has 5 % of one CPU
+    20.5s  table locked for 12 s: Postgres is alive, but gives no answer
+    39.8s  Postgres is fast again
+   ok     every accepted id is stored (1402 accepted)
+   ok     every refused id is really not stored (337 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: 337 ids were refused at least once
+    41.3s  median before 99 ms, slowest with 5 % CPU 6560, overall 8268
+    44.7s  sender: 337 ids sent again
+    66.7s  all deliveries finished after 22 s
+    68.0s  the slowest one took 21 s: success after 21 s (reconciler has helped 4 times so far)
+   ok     sent = stored (1739 and 1739 ids)
+   ok     stored = finished (1739 and 1739 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (1739 and 1739 ids)
+   ok     no work was done twice
+PASS db_slow
+
+== destination_down: The destination answers 500 to everything for 10 seconds, then recovers.
+    10.1s  the destination has answered 500 for 10 s
+   ok     every accepted id is stored (300 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: {'retrying': 264, 'delivering': 36}
+    12.3s  the destination works again
+    12.3s  sender: 0 ids sent again
+    16.7s  all deliveries finished after 4 s
+   ok     sent = stored (300 and 300 ids)
+   ok     stored = finished (300 and 300 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (300 and 300 ids)
+   ok     no work was done twice
+PASS destination_down
+
+== llm_down: The language model fails on every call, then recovers. (A stand-in model: no API key, no cost.)
+    10.1s  the model fails on 100 % of the calls
+   ok     every accepted id is stored (150 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: {'retrying': 150}
+    31.9s  the model works again
+    31.9s  sender: 0 ids sent again
+    35.2s  all deliveries finished after 3 s
+   ok     sent = stored (150 and 150 ids)
+   ok     stored = finished (150 and 150 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     every ticket has one result (150 of 150)
+PASS llm_down
+
+== duplicate_storm: 50 webhooks, each sent 40 times, 64 requests at the same moment.
+   ok     every accepted id is stored (50 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: 2000 requests for 50 ids
+     8.7s  sender: 0 ids sent again
+    10.4s  all deliveries finished after 2 s
+   ok     sent = stored (50 and 50 ids)
+   ok     stored = finished (50 and 50 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (50 and 50 ids)
+   ok     no work was done twice
+PASS duplicate_storm
+
+== poison: One webhook that the destination can never process, and rubbish in the queue. The others must not wait.
+   ok     the other 200 were finished 1 s after they were sent
+   ok     every accepted id is stored (203 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+    11.6s  sender: 0 ids sent again
+    12.4s  all deliveries finished after 1 s
+   ok     sent = stored (203 and 203 ids)
+   ok     stored = finished (200 and 200 ids)
+   ok     dead letters = the poison (3 and 3 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (200 and 200 ids)
+   ok     no work was done twice
+   ok     the rubbish does not stay in the queue (0 messages without confirmation)
+    14.5s  the destination was repaired, dead letters are sent again
+    14.5s  sender: 0 ids sent again
+    15.5s  all deliveries finished after 1 s
+   ok     sent = stored (203 and 203 ids)
+   ok     stored = finished (203 and 203 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (203 and 203 ids)
+   ok     no work was done twice
+PASS poison
+
+== spike_10x: 20 webhooks per second, then 200 for ten seconds, then 20 again.
+   ok     every accepted id is stored (2200 accepted)
+   ok     every refused id is really not stored (0 refused)
+   ok     no answer except 2xx and an honest 503
+   ok     the fault was real: 199 per second for 10 s, before it 20
+    22.3s  p95 of accepted requests: 778 ms before, 356 ms in the spike
+    22.3s  sender: 0 ids sent again
+    23.5s  all deliveries finished after 1 s
+   ok     sent = stored (2200 and 2200 ids)
+   ok     stored = finished (2200 and 2200 ids)
+   ok     no id was answered "new" (202) twice
+   ok     every id has one event id, whoever asked
+   ok     finished = done by the receiver (2200 and 2200 ids)
+   ok     no work was done twice
+PASS spike_10x
+
+PASS  worker_killed      10 checks     18 s
+PASS  api_killed         10 checks     28 s
+PASS  redis_down         10 checks     66 s
+PASS  db_slow            10 checks     69 s
+PASS  destination_down   10 checks     18 s
+PASS  llm_down            9 checks     37 s
+PASS  duplicate_storm    10 checks     13 s
+PASS  poison             18 checks     17 s
+PASS  spike_10x          10 checks     24 s
