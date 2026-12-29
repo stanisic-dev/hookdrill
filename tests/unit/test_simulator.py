@@ -81,7 +81,10 @@ class Naive:
         else:
             return
         if scope["path"] == "/effects":
-            answer = json.dumps({"effects": self.effects, "latest": self.latest}).encode()
+            seen = {"effects": self.effects}
+            if "says nothing about versions" not in self.mistakes:
+                seen["latest"] = self.latest
+            answer = json.dumps(seen).encode()
             return await self.answer(send, 200, answer)
         headers = {k.decode(): v.decode() for k, v in scope["headers"]}
         await self.answer(send, *self.hook(headers, body))
@@ -149,6 +152,13 @@ async def test_what_cannot_be_seen_is_unverified_and_never_passed(serve):
         "out_of_order": "unverified",
         "receiver_500": "skipped",
     }
+
+
+async def test_a_probe_without_versions_is_not_a_failure(serve):
+    base = await serve(Naive("says nothing about versions"))
+    report = await simulate_all(base, "duplicates", "out_of_order", control_url=None)
+    assert by_name(report)["duplicates"].status == "passed"
+    assert by_name(report)["out_of_order"].status == "unverified", report.text()
 
 
 async def test_wrong_secret_stops_the_run_after_one_request(serve):

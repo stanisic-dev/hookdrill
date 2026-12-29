@@ -286,7 +286,7 @@ class Simulation:
             "GET", f"{self.probe_url}{sep}prefix={quote(f'{self.run}-{prefix}')}", {}, None, 10, keep=2_000_000
         )
         data = json.loads(r.body)
-        return {"effects": dict(data.get("effects", {})), "latest": dict(data.get("latest", {}))}
+        return {"effects": {}} | {k: dict(data[k]) for k in ("effects", "latest") if k in data}
 
     async def effects(self, name: str, ok: str, prefix: str, ids: Sequence[str], **numbers: Any) -> Result:
         """All answers were fine. Was the work done exactly once per event? It may happen a little later."""
@@ -403,7 +403,15 @@ class Simulation:
             )
         latest: int | None = None
         for _ in range(20):
-            latest = (await self.probe("order"))["latest"].get(obj)
+            seen = await self.probe("order")
+            if "latest" not in seen:  # an optional part of the probe: not answering it is not a mistake
+                return Result(
+                    "out_of_order",
+                    "unverified",
+                    "all versions answered 2xx; the probe does not say which one won",
+                    'Add "latest" to the answer of your probe to check it.',
+                )
+            latest = seen["latest"].get(obj)
             if latest == 3:
                 return Result("out_of_order", "passed", "the newest version stayed, older ones did not overwrite it")
             await asyncio.sleep(0.25)

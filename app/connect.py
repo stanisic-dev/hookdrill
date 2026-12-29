@@ -44,7 +44,11 @@ def explain(url: str, status: int | None, error: str | None) -> str:
             return "Your application was reached, but this path does not accept POST."
         return f"Your application was reached and answered {status}. Look at its log; Surge needs any 2xx."
     if "SURGE_EGRESS_ALLOW" in text:
-        return "A private address. If it is yours: add its host name to SURGE_EGRESS_ALLOW in .env, then `make up`."
+        return (
+            "Is this your own application? In Docker, give it the name my-app, which is allowed: "
+            "docker network connect --alias my-app surge_default <your container>. "
+            "Or add its host name to SURGE_EGRESS_ALLOW in .env, then `make up`."
+        )
     if "resolve" in text:
         return (
             "This name does not exist inside Docker's network. For an application in another container: "
@@ -84,7 +88,8 @@ def connect(
     if source and source["kind"] != kind:
         raise Problem(f"there is already a source '{name}' of kind {source['kind']}; choose another NAME")
     if not source and not secret and kind in ("stripe", "shopify"):
-        raise Problem(f"{kind} creates the secret, so Surge needs it: SECRET=... (where to find it: docs/{kind}.md)")
+        found = "docs/stripe.md" if kind == "stripe" else "the client secret of your app in Shopify"
+        raise Problem(f"{kind} creates the secret, so Surge needs it: SECRET=... (where to find it: {found})")
 
     to: dict[str, Any] = {"url": url} | ({"secret": dest_secret} if dest_secret else {})
     dest = named("/destinations")

@@ -7,7 +7,7 @@
 1. Let the [Stripe CLI](https://docs.stripe.com/stripe-cli) forward events of your test account to Surge. It prints a signing secret, `whsec_…`:
 
    ```bash
-   stripe listen --forward-to localhost:8000/webhooks/stripe
+   stripe listen --all-snapshot --forward-to localhost:8000/webhooks/stripe
    ```
 
 2. In another terminal, connect your application with this secret ([which URL?](connect.md#where-is-your-application)):
