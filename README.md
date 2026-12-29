@@ -299,7 +299,7 @@ Surge is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. With Claude
 claude mcp add --transport http surge http://localhost:8000/mcp --header "Authorization: Bearer $KEY"
 ```
 
-It gets three tools: list failed deliveries, show one, replay one. Give it a key with only `read` if it should only look; replaying needs the right `replay` and a second call with a code, which the assistant is told to ask you about first. Text from webhooks is marked as untrusted. [ADR 29](docs/adr/0029-mcp.md)
+It gets three tools: list failed deliveries, show one, replay one. Give it a key with only `read` if it should only look; replaying needs the right `replay` and a second call with a code, which the assistant is told to ask you about first. Text from webhooks is marked as untrusted. [A real session](docs/mcp-session.md), [ADR 29](docs/adr/0029-mcp.md)
 
 ### Sorting tickets
 

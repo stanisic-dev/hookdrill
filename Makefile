@@ -77,7 +77,9 @@ retrieval:       ## does the search find the right articles? (Docker or SUPPORT_
 test: unit integration support-test ## all tests
 
 audit:           ## known vulnerabilities in the dependencies
-	pip-audit --disable-pip --require-hashes -r requirements-dev.lock --progress-spinner off
+	@# CVE-2026-137940: arithmetic on images in Pillow. It comes with fastembed, we never open an image, and there is
+	@# no repaired version yet (29 December 2026). Remove the exception when there is one.
+	pip-audit --disable-pip --require-hashes -r requirements-dev.lock --progress-spinner off --ignore-vuln CVE-2026-137940
 
 image:           ## build the image
 	docker build -t surge:ci .

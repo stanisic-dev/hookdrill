@@ -39,8 +39,8 @@ def main() -> int:
 
     print("1. The shop sends a ticket as a signed webhook to Surge")
     ticket = {
-        "subject": "Where is my sleeping bag?",
-        "body": "I ordered it in order NP-20101. Has it left yet, and how long does delivery take?",
+        "subject": "Delivery time",
+        "body": "How long does standard delivery take? It is about my order NP-20101.",
         "customer_email": "mara.lind@example.com",
     }
     body = json.dumps({"id": secrets.token_hex(6), "type": "ticket.created", "data": ticket}).encode()
@@ -48,8 +48,8 @@ def main() -> int:
     headers = {"x-timestamp": str(now), "x-signature": sign_generic(src["secret"], now, body)}
     r = httpx.post(f"{SURGE}{src['webhook_path']}", content=body, headers=headers, timeout=10)
     print(f"   HTTP {r.status_code}")
-    event = call(surge, "GET", f"/v1/events/{json.loads(body)['id']}")
-    id_ = f"evt_{event['deliveries'][0]['event_id'].replace('-', '')}"
+    r.raise_for_status()
+    id_ = f"evt_{r.json()['id'].replace('-', '')}"
 
     def until(*wanted: str) -> Any:
         for _ in range(300):
@@ -67,6 +67,8 @@ def main() -> int:
         print(f"   The agent gave the ticket to a colleague: {t['note']}")
         return 1
     print(f"3. It proposes this reply, based on {', '.join(t['proposal']['sources'])}. Sent so far: {t['sent']}")
+    if t["model"] == "offline":
+        print("   (No key is set, so a small stand-in quotes the best article. This is not a language model.)")
     print("   | " + t["proposal"]["text"].replace("\n", "\n   | "))
     print("4. A person approves it")
     call(person, "POST", f"/tickets/{id_}/decision", json={"action": "approve"})

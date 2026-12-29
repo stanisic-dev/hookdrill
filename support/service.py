@@ -46,7 +46,7 @@ class Desk:
     """The tickets and the agent that works on them."""
 
     def __init__(self, pool: Pool, model: Model, embedder: kb.Embedder, parallel: int = 4) -> None:
-        self.pool, self.embedder = pool, embedder
+        self.pool, self.embedder, self.model = pool, embedder, model.name
         self.slots = asyncio.Semaphore(parallel)
         self.running: set[asyncio.Task[None]] = set()
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)  # one step at a time per ticket
@@ -165,6 +165,7 @@ def create_app(desk: Desk, secret: str, api_key: str) -> FastAPI:
         results = numbers("\n".join(e["result"] for e in looked_up if e["ok"]))
         return {
             **found[0],
+            "model": desk.model,
             "proposal": s.interrupts[0].value if s.interrupts else None,
             # The model wrote the note, and it may repeat what the ticket claims. Numbers in it that no lookup returned:
             "note": note,
