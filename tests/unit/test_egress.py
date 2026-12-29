@@ -5,7 +5,7 @@ import socket
 
 import pytest
 
-from app.egress import KEEP_BODY, Allow, BlockedDestination, NoConnection, Sender, check_ip, check_url
+from app.egress import KEEP_BODY, Allow, BlockedDestination, NoConnection, Sender, check_ip, check_url, is_public
 
 NONE = Allow("")
 
@@ -28,6 +28,9 @@ NONE = Allow("")
         "64:ff9b::7f00:1",
         "64:ff9b::a9fe:a9fe",
         "2002:7f00:1::",
+        "::127.0.0.1",
+        "::ffff:0:7f00:1",
+        "fec0::1",  # site-local, not used any more
     ],
 )
 def test_non_public_addresses_are_blocked(ip):
@@ -38,6 +41,14 @@ def test_non_public_addresses_are_blocked(ip):
 @pytest.mark.parametrize("ip", ["1.1.1.1", "2606:4700:4700::1111"])
 def test_public_addresses_pass(ip):
     check_ip(ip, "example.com", NONE)
+
+
+@pytest.mark.parametrize(
+    ("ip", "public"),
+    [("1.1.1.1", True), ("2002:101:101::", True), ("127.0.0.1", False), ("2002:7f00:1::", False), ("fec0::1", False)],
+)
+def test_a_public_ipv4_address_inside_ipv6_is_public(ip, public):
+    assert is_public(ip) is public  # the simulator asks for a proof of ownership then
 
 
 def test_allow_list_opens_private_hosts_but_never_metadata():
@@ -186,6 +197,14 @@ async def test_big_answer_is_cut_and_retry_after_is_read():
     async with Server(big) as srv:
         res = await post(Sender(Allow("127.0.0.1/32")), f"http://127.0.0.1:{srv.port}/")
         assert (res.status, len(res.body), res.retry_after_s) == (503, KEEP_BODY, 7.0)
+
+
+@pytest.mark.parametrize("value", ["\u00b2", "soon", "-1", "1e9"])
+async def test_an_odd_retry_after_does_not_turn_success_into_failure(value):
+    answer = b"HTTP/1.1 200 OK\r\nretry-after: " + value.encode() + b"\r\ncontent-length: 2\r\n\r\nok"
+    async with Server(answer) as srv:
+        res = await post(Sender(Allow("127.0.0.1/32")), f"http://127.0.0.1:{srv.port}/")
+        assert (res.status, res.retry_after_s) == (200, None)
 
 
 async def test_silent_receiver_times_out():

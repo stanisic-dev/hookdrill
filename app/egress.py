@@ -28,6 +28,7 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 
 IP = ipaddress.IPv4Address | ipaddress.IPv6Address
 KEEP_BODY = 1024
+IPV4_AT_THE_END = [ipaddress.ip_network(n) for n in ("64:ff9b::/96", "::ffff:0:0:0/96", "::/96")]
 
 
 class BlockedDestination(Exception):
@@ -57,22 +58,28 @@ class Allow:
 
 
 def _embedded(ip: IP) -> IP:
-    """An IPv6 address can carry an IPv4 one inside (::ffff:127.0.0.1, 64:ff9b::7f00:1, 2002:7f00:1::)."""
+    """An IPv6 address can carry an IPv4 one inside (::ffff:127.0.0.1, ::127.0.0.1, 64:ff9b::7f00:1, 2002:7f00:1::)."""
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped:
             return ip.ipv4_mapped
         if ip.sixtofour:
             return ip.sixtofour
-        if ip in ipaddress.ip_network("64:ff9b::/96"):
+        if any(ip in n for n in IPV4_AT_THE_END) and int(ip) > 1:  # 0 and 1 are :: and ::1
             return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip
+
+
+def is_public(address: str) -> bool:
+    ip = _embedded(ipaddress.ip_address(address.split("%")[0]))
+    # The internet uses only 2000::/3 of IPv6. Everything else, such as the old fec0::/10, is refused.
+    return ip.is_global and (ip.version == 4 or ip in ipaddress.ip_network("2000::/3"))
 
 
 def check_ip(address: str, host: str, allow: Allow) -> None:
     ip = _embedded(ipaddress.ip_address(address.split("%")[0]))
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:  # includes cloud metadata, 169.254.169.254
         raise BlockedDestination(f"{host} resolves to {ip}, which is never allowed")
-    if not ip.is_global and host.lower() not in allow.hosts and not allow.net(ip):
+    if not is_public(address) and host.lower() not in allow.hosts and not allow.net(ip):
         raise BlockedDestination(f"{host} resolves to the non-public address {ip} (see SURGE_EGRESS_ALLOW)")
 
 
@@ -227,7 +234,7 @@ class Sender:
                 return HttpResult(
                     status=res.status,
                     body=bytes(kept[:keep]).decode("utf-8", "replace").replace("\x00", ""),
-                    retry_after_s=float(retry_after) if retry_after.isdigit() else None,
+                    retry_after_s=float(retry_after) if retry_after.isascii() and retry_after.isdigit() else None,
                     duration_ms=int((time.perf_counter() - t0) * 1000),
                 )
         except (aiohttp.ClientError, OSError) as e:
