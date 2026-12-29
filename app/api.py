@@ -1,4 +1,4 @@
-"""The HTTP application: webhooks in (ingest.py), REST API (v1.py), health and metrics."""
+"""The HTTP application: webhooks in (ingest.py), REST API (v1.py), MCP (mcp_server.py), health and metrics."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import auth, db, errors, ingest, lab, live, queue, reports, simulations, ui, v1
+from . import auth, db, errors, ingest, lab, live, mcp_server, queue, reports, simulations, ui, v1
 from .config import Settings, get_settings
 from .crypto import SecretBox
 from .egress import Allow
@@ -53,7 +53,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (RedisError, OSError) as e:  # not needed for receiving; the workers create the group as well
             log.warning("redis.unavailable", error=str(e))
         app.state.hub.start()
-        yield
+        async with mcp.session_manager.run():
+            yield
         await app.state.hub.stop()
         for t in app.state.simulations:
             t.cancel()
@@ -72,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(simulations.router)
     app.include_router(lab.router)
     app.include_router(live.router)
+    mcp = mcp_server.install(app, s.encryption_key, VERSION)
     app.state.webhook = webhook  # test webhooks and the lab go through the same door as everybody else
 
     @app.get("/healthz", tags=["health"], summary="The process is alive")

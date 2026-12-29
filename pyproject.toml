@@ -22,9 +22,16 @@ dependencies = [
   "opentelemetry-api>=1.25",
   "opentelemetry-sdk>=1.25",
   "opentelemetry-exporter-otlp-proto-http>=1.25",
+  "mcp>=2.4",
 ]
 
 [project.optional-dependencies]
+# The support example (support/): an agent framework and a local embedding model. The gateway does not need them.
+ai = [
+  "langgraph>=1.3",
+  "langgraph-checkpoint-postgres>=3.3",
+  "fastembed>=0.10",
+]
 dev = [
   "pytest>=8.2",
   "pytest-asyncio>=0.23",
@@ -53,6 +60,7 @@ packages = ["app", "app.migrations"]
 
 [tool.setuptools.package-data]
 "app.migrations" = ["*.sql"]
+"app" = ["prompts/*.txt"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -72,4 +80,4 @@ select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "SIM"]
 python_version = "3.12"
 strict = true
 ignore_missing_imports = true
-files = ["app"]
+files = ["app", "evals", "support"]
