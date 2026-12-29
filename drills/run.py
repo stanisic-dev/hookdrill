@@ -469,15 +469,19 @@ def spike_10x(d: Drill) -> None:
     """20 webhooks per second, then more than 200 for ten seconds, then 20 again."""
     d.setup()
     fail("?delay=0.1")
-    ids = d.make_ids(2600)
-    d.sender.stream(ids[:100], 20)
-    calm = sorted(d.sender.ms)
-    d.sender.flood(ids[100:2500], 240)
-    starts, peak = sorted(d.sender.started[100:]), sorted(d.sender.ms[len(calm) :])
-    d.sender.stream(ids[2500:], 20)
+    d.sender.stream(d.make_ids(100, "calm"), 20)
+    calm, rate = sorted(d.sender.ms), 0.0
+    for n in range(3):  # on a busy machine the sender itself can stand still; a spike that was none proves nothing
+        d.sender.started.clear()
+        d.sender.flood(d.make_ids(2400, f"spike{n}-"), 240)
+        starts = sorted(d.sender.started)
+        rate = max(bisect.bisect_right(starts, t + 5) - i for i, t in enumerate(starts)) / 5
+        if rate >= 200:
+            break
+        d.say(f"only {rate:.0f} per second in the best 5 s, once more")
+    peak = sorted(d.sender.ms[len(calm) :])
+    d.sender.stream(d.make_ids(100, "after"), 20)
     d.promises()
-    # The best 5 seconds: on a busy machine the sender itself can stand still for a moment, and then catches up.
-    rate = max(bisect.bisect_right(starts, t + 5) - i for i, t in enumerate(starts)) / 5
     d.check(rate >= 200, f"the fault was real: {rate:.0f} per second for 5 s, before it 20")
     p95 = [round(x[int(len(x) * 0.95)]) for x in (calm, peak) if x]
     d.say(f"p95 of accepted requests: {p95[0]} ms before, {p95[-1]} ms in the spike")
