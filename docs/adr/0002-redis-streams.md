@@ -10,4 +10,4 @@ but is one more system to operate next to Redis. *Celery*: hides exactly the par
 
 **Cost.** Some code of our own (take over, move due retries, trim). A sorted set in memory limits the number of waiting retries; the backlog limit keeps it bounded.
 
-**When I would choose otherwise.** Inside AWS: SQS. If several independent systems must read the same history: Kafka.
+**When I would choose otherwise.** Inside AWS: SQS. If several independent systems must read the same history: Kafka. That is now a second, optional system next to this one, see [0020](0020-event-bus.md).

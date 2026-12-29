@@ -21,3 +21,8 @@ One page per decision: the problem, what was chosen, what was rejected, what it 
 * [0017](0017-screen.md) A small React screen, served by the API, with the key in the tab
 * [0018](0018-slo-and-alerts.md) Two promises, and alerts on how fast they are being broken
 * [0019](0019-practice-faults.md) Practice faults have buttons, but only for the test receiver
+* [0020](0020-event-bus.md) Finished deliveries go to a Kafka topic; the work itself stays in Redis
+* [0021](0021-outbox.md) Events reach the bus through an outbox table
+* [0022](0022-kubernetes.md) A Helm chart for Kubernetes; Docker Compose stays the default
+* [0023](0023-scaling.md) Workers scale by what is waiting, and the database sets the limit
+* [0024](0024-terraform.md) Terraform for a small GKE cluster, checked but never applied
