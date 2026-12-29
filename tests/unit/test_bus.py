@@ -37,6 +37,8 @@ EVENT = {
         (b"not json", "webhook-7"),
         (b"\xff\xfe", "webhook-7"),
         (b'{"conversation_id": ""}', "webhook-7"),
+        (b'{"conversation_id": "\\ud800"}', "?"),  # nor half of a surrogate pair
+        (b"[" * 200_000, "webhook-7"),
         (b'{"conversation_id": "a\\u0000b"}', "ab"),  # Postgres cannot store NUL
     ],
 )

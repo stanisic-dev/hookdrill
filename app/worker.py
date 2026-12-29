@@ -28,6 +28,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from psycopg import DataError
 from redis.asyncio import Redis
 
 from . import bus, db, deliveries, live, metrics, queue
@@ -39,6 +40,7 @@ from .egress import Allow, Sender
 from .health import Health
 from .llm import make_provider
 from .retry import next_delay
+from .signatures import storable
 from .telemetry import context_for, log, setup_logging, setup_tracing, tracer
 
 
@@ -138,7 +140,7 @@ class Worker:
             try:
                 out = await self.consumers[job["kind"]].handle(job)
             except Exception as e:  # noqa: BLE001 - an unexpected error is a failed try, never an endless loop
-                out = Outcome(False, f"{type(e).__name__}: {e}")
+                out = Outcome(False, storable(f"{type(e).__name__}: {e}"))
         took: dict[str, Any] = {
             "error": out.error,
             "status_code": out.status_code,
@@ -150,7 +152,7 @@ class Worker:
         ctx = {"delivery_id": did, "destination": job["destination"], "attempt": n}
 
         if out.ok:
-            age = await self.results.submit(
+            age = await self._record(
                 deliveries.Settlement(did, lease, "delivered", "success", result=out.result, **took)
             )
             if age is None:
@@ -165,7 +167,7 @@ class Worker:
             delay = next_delay(n, s.backoff_base_s, s.backoff_cap_s, out.retry_after_s)
             # The deadline is stored in Postgres first. If Redis fails now, the reconciler finds it there.
             retry = deliveries.Settlement(did, lease, "retrying", history, retry_in_s=delay, **took)
-            if await self.results.submit(retry) is None:
+            if await self._record(retry) is None:
                 return "late"
             due = datetime.now(UTC) + timedelta(seconds=delay)
             self.live.add([live.change(job, "retrying", next_attempt_at=due.isoformat(), **shown)], failed=1)
@@ -174,7 +176,7 @@ class Worker:
             log.info("delivery.retry", **ctx, delay_s=round(delay, 2), error=out.error)
             return "retry"
 
-        if await self.results.submit(deliveries.Settlement(did, lease, "dead", history, **took)) is None:
+        if await self._record(deliveries.Settlement(did, lease, "dead", history, **took)) is None:
             return "late"
         self.live.add([live.change(job, "dead", **shown)], failed=1, dead=1)
         # status='dead' in Postgres IS the dead-letter queue; the stream is a notification for operators.
@@ -182,6 +184,21 @@ class Worker:
         metrics.dlq.labels("exhausted" if out.retry else "permanent").inc()
         log.warning("delivery.dead", **ctx, error=out.error)
         return "dead"
+
+    async def _record(self, end: deliveries.Settlement) -> float | None:
+        """None: another worker took over. An outcome that cannot be stored must not be tried for ever: without a
+        recorded result the lease runs out and the request is sent again, so such a delivery ends as dead."""
+        try:
+            return await self.results.submit(end)
+        except (DataError, ValueError) as e:
+            log.error("delivery.unstorable", delivery_id=end.delivery_id, error=type(e).__name__)
+            why = f"the outcome could not be stored ({type(e).__name__}); the request may have arrived"
+            await self.results.submit(
+                deliveries.Settlement(
+                    end.delivery_id, end.lease, "dead", "failed", why, end.status_code, key=end.key and end.delivery_id
+                )
+            )
+            return None
 
     # ---------------------------------------------------------------- loops
     def _spawn(self, msg_id: Any, fields: dict[Any, Any]) -> None:

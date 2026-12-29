@@ -53,9 +53,7 @@ class Batcher[I, O]:
         e: _Entry[I, O] = _Entry(item, weight)
         self.waiting.append(e)
         if len(self.running) < self.parallel:
-            t = asyncio.create_task(self._drain())
-            self.running.add(t)
-            t.add_done_callback(self.running.discard)
+            self.running.add(asyncio.create_task(self._drain()))
         try:
             if max_wait_s is not None:
                 await asyncio.wait((e.done,), timeout=max_wait_s)
@@ -79,8 +77,14 @@ class Batcher[I, O]:
         return batch
 
     async def _drain(self) -> None:
-        while batch := self._take():
-            await self._run(batch)
+        try:
+            while batch := self._take():
+                await self._run(batch)
+        finally:
+            # In the same step as the last look at the line. As a done callback it came one step later, and an item that
+            # arrived in between saw a writer that had already gone home, and waited until somebody else came.
+            if t := asyncio.current_task():
+                self.running.discard(t)
 
     async def _run(self, batch: list[_Entry[I, O]]) -> None:
         try:
@@ -88,8 +92,8 @@ class Batcher[I, O]:
             for e, r in zip(batch, results, strict=True):
                 if not e.done.done():
                     e.done.set_result(r)
-        except (DataError, IntegrityError) as error:
-            # One item that Postgres refuses must not take its neighbours down: try them one by one.
+        except (DataError, IntegrityError, ValueError) as error:
+            # One item that Postgres or the driver refuses must not take its neighbours down: try them one by one.
             if len(batch) > 1:
                 for e in batch:
                     await self._run([e])

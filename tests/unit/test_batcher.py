@@ -55,6 +55,30 @@ async def test_bad_item_fails_alone_but_a_lost_connection_fails_the_group() -> N
     assert await b.submit(3) == 30  # and the batcher still works
 
 
+async def test_an_item_that_comes_while_the_writer_is_leaving_is_not_forgotten() -> None:
+    async def flush(items):
+        return items
+
+    b = Batcher(flush, max_items=10)
+    for steps in range(6):  # hand in the second item 0 to 5 steps of the event loop after the first
+        first = asyncio.create_task(b.submit(1))
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        async with asyncio.timeout(1):
+            assert (await b.submit(2), await first) == (2, 1)
+
+
+async def test_an_item_the_driver_cannot_encode_fails_alone() -> None:
+    async def flush(items):
+        return [len(x.encode()) for x in items]
+
+    b = Batcher(flush, max_items=10)
+    first = asyncio.create_task(b.submit("x"))
+    await asyncio.sleep(0)
+    got = await asyncio.gather(b.submit("a"), b.submit("\ud800"), b.submit("bb"), return_exceptions=True)
+    assert (await first, got[0], got[2]) == (1, 1, 2) and isinstance(got[1], UnicodeEncodeError)
+
+
 async def test_waiting_too_long_withdraws_the_item_but_a_running_write_is_awaited() -> None:
     db = Db(delay=0.2)
     b = Batcher(db, max_items=10)

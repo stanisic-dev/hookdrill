@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from . import metrics
 from .config import Settings
 from .db import Pool
+from .signatures import storable
 from .telemetry import log
 
 
@@ -46,11 +47,11 @@ def conversation(body: bytes, fallback: str) -> str:
     belong together say so with "conversation_id" (top level or in "data"); any other webhook stands alone."""
     try:
         data: Any = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return fallback
     for part in (data, data.get("data")) if isinstance(data, dict) else ():
         if isinstance(part, dict) and isinstance(found := part.get("conversation_id"), str | int):
-            return str(found).replace("\x00", "")[:200] or fallback
+            return storable(str(found))[:200] or fallback
     return fallback
 
 
