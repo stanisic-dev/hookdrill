@@ -38,3 +38,10 @@ export async function connection(request: APIRequestContext, name: string) {
 export const unique = (name: string) => `${name}-${Date.now().toString(36)}`;
 
 export const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+
+/** Chooses the source of the practice faults. With a single source there is nothing to choose, so first wait for the list. */
+export async function sendFrom(page: Page, name: string) {
+  await expect(page.getByTitle("Start: Traffic burst")).toBeVisible();
+  const choice = page.getByLabel("Send from source");
+  if (await choice.isVisible()) await choice.selectOption({ label: name });
+}
