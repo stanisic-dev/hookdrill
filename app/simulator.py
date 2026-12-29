@@ -25,7 +25,6 @@ import base64
 import contextlib
 import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import pathlib
@@ -34,11 +33,12 @@ import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from .egress import Allow, BlockedDestination, NoConnection, Sender, check_url
+from .egress import Allow, BlockedDestination, NoConnection, Sender, check_url, is_public
 from .signatures import SourceKind, sign_generic, sign_standard, standard_key
 
 CHALLENGE_PATH = "/.well-known/surge-challenge"
@@ -92,10 +92,6 @@ async def permitted(sender: Sender, url: str, key: str) -> Limits:
     if not proven:
         raise NotAllowed(f"prove that you control {host}: {where} must answer 200 with exactly this text: {token}")
     return PROVEN
-
-
-def is_public(address: str) -> bool:
-    return ipaddress.ip_address(address.split("%")[0]).is_global
 
 
 # ------------------------------------------------------------------ building webhooks
@@ -157,7 +153,7 @@ class Result:
 class Report:
     url: str
     kind: str
-    status: str  # passed | failed
+    status: str  # passed | unverified | failed
     results: list[Result]
     requests: int
     seconds: float
@@ -173,6 +169,8 @@ class Report:
                 out.append(f"{'':27}-> {r.fix}")
         n = Counter(r.status for r in self.results)
         out += ["", f"{self.status.upper()}: " + ", ".join(f"{v} {k}" for k, v in n.items())]
+        if self.status == "unverified":
+            out.append("Nothing failed, but not everything could be checked, so this is not a pass (exit code 3).")
         return "\n".join(out)
 
 
@@ -212,6 +210,7 @@ IDEMPOTENT = (
     "Remember the ids of events you have finished, in the same database transaction as the work, "
     "and answer 200 when an id comes again."
 )
+QUIET_S = 1.5  # counts that did not change for this long are final
 SLOW_MS = 5000  # half of the time GitHub waits for an answer
 ANSWER_FIRST = "Check the signature, store the event, answer 200, and do the slow work afterwards from a queue."
 
@@ -229,6 +228,7 @@ class Simulation:
         rate: int = 100,
         count: int = 200,
         timeout_s: float = 10.0,
+        settle_s: float = 10.0,
     ) -> None:
         self.sender, self.limits, self.url, self.kind, self.secret = sender, limits, url, kind, secret
         for other in (probe_url, control_url):
@@ -236,6 +236,7 @@ class Simulation:
                 raise NotAllowed("probe_url and control_url must be on the same host as url")
         self.probe_url, self.control_url = probe_url, control_url
         self.rate, self.count, self.timeout_s = min(rate, limits.rate), min(count, limits.requests // 4), timeout_s
+        self.settle_s = settle_s
         self.run = f"sim-{secrets.token_hex(4)}"
         self.sent = 0
         self.slots = asyncio.Semaphore(limits.parallel)
@@ -245,10 +246,9 @@ class Simulation:
     def event(self, name: str, type_: str = "order.updated", **data: Any) -> Event:
         return Event(f"{self.run}-{name}", type_, data)
 
-    async def raw(
-        self, headers: dict[str, str], body: bytes | AsyncIterator[bytes], timeout_s: float | None = None
-    ) -> Answer:
-        """Every request of a run goes through here, so the limits hold for all scenarios."""
+    @asynccontextmanager
+    async def turn(self) -> AsyncIterator[None]:
+        """Every request of a run waits here, also those to probe_url and control_url, so the limits hold for all."""
         async with self.slots:
             if self.sent >= self.limits.requests:
                 raise LimitReached(f"stopped after {self.sent} requests, the limit for this target")
@@ -256,6 +256,12 @@ class Simulation:
             now = time.monotonic()
             self.next_at = max(self.next_at, now) + 1 / self.limits.rate
             await asyncio.sleep(self.next_at - 1 / self.limits.rate - now)
+            yield
+
+    async def raw(
+        self, headers: dict[str, str], body: bytes | AsyncIterator[bytes], timeout_s: float | None = None
+    ) -> Answer:
+        async with self.turn():
             t0 = time.perf_counter()
             try:
                 r = await self.sender.request("POST", self.url, headers, body, timeout_s or self.timeout_s)
@@ -283,9 +289,9 @@ class Simulation:
     async def probe(self, prefix: str) -> dict[str, dict[str, int]]:
         assert self.probe_url
         sep = "&" if "?" in self.probe_url else "?"
-        r = await self.sender.request(
-            "GET", f"{self.probe_url}{sep}prefix={quote(f'{self.run}-{prefix}')}", {}, None, 10, keep=2_000_000
-        )
+        url = f"{self.probe_url}{sep}prefix={quote(f'{self.run}-{prefix}')}"
+        async with self.turn():
+            r = await self.sender.request("GET", url, {}, None, 10, keep=2_000_000)
         data = json.loads(r.body)
         return {"effects": {}} | {k: dict(data[k]) for k in ("effects", "latest") if k in data}
 
@@ -299,24 +305,21 @@ class Simulation:
                 "Add a probe_url to check it.",
                 numbers,
             )
+        # The work can happen after the answer, and so can the second copy of it. So it is not enough to see everything
+        # done once: the numbers must also have stopped changing.
         found: dict[str, int] = {}
-        for _ in range(20):
-            found = (await self.probe(prefix))["effects"]
-            if all(found.get(i, 0) >= 1 for i in ids):
+        t0 = changed = time.monotonic()
+        while time.monotonic() - t0 < self.settle_s:
+            now = (await self.probe(prefix))["effects"]
+            if now != found:
+                found, changed = now, time.monotonic()
+            quiet = time.monotonic() - changed >= QUIET_S
+            if any(found.get(i, 0) > 1 for i in ids) or (quiet and all(found.get(i, 0) >= 1 for i in ids)):
                 break
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.5)
         lost = [i for i in ids if found.get(i, 0) == 0]  # ids, not totals: one lost and one doubled look fine in a sum
         twice = [i for i in ids if found.get(i, 0) > 1]
         numbers |= {"events": len(ids), "never_done": len(lost), "done_more_than_once": len(twice)}
-        if lost:
-            fix = "Answer 2xx only after the event is stored."
-            return Result(
-                name,
-                "failed",
-                f"{len(lost)} of {len(ids)} events were answered 2xx but the work was never done",
-                fix,
-                numbers,
-            )
         if twice:
             return Result(
                 name,
@@ -325,11 +328,21 @@ class Simulation:
                 IDEMPOTENT,
                 numbers,
             )
+        if lost:
+            fix = "Answer 2xx only after the event is stored."
+            return Result(
+                name,
+                "failed",
+                f"{len(lost)} of {len(ids)} events: answered 2xx, but not done {self.settle_s:.0f} s later",
+                fix,
+                numbers,
+            )
         return Result(name, "passed", f"{ok}, and the work was done exactly once per event", "", numbers)
 
     async def control(self, query: str) -> None:
         assert self.control_url
-        r = await self.sender.request("POST", self.control_url + query, {}, b"", 10)
+        async with self.turn():
+            r = await self.sender.request("POST", self.control_url + query, {}, b"", 10)
         if r.status >= 300:
             raise NoConnection(f"control_url answered HTTP {r.status}")
 
@@ -624,6 +637,7 @@ class Simulation:
 
     async def run_all(self, only: Sequence[str] = ()) -> Report:
         results: list[Result] = []
+        stopped = False
         t0 = time.monotonic()
         names = [n for n in SCENARIOS if not only or n in only or n == "valid"]
         try:
@@ -638,9 +652,13 @@ class Simulation:
                     except (NoConnection, ValueError, KeyError, AttributeError) as e:
                         results.append(Result(name, "failed", f"probe_url or control_url did not work: {e}"))
         except (TimeoutError, LimitReached) as e:
+            stopped = True
             why = str(e) or f"stopped after {MAX_SECONDS} s"
             results += [Result(n, "skipped", why) for n in names[len(results) :]]
-        status = "failed" if any(r.status == "failed" for r in results) else "passed"
+        seen = {r.status for r in results}
+        # Skipped because there is no control_url: fine, everybody can see it. Skipped because time or requests ran out
+        # is something else: the check did not do what it was asked to do.
+        status = "failed" if "failed" in seen else "unverified" if "unverified" in seen or stopped else "passed"
         return Report(self.url, self.kind.value, status, results, self.sent, round(time.monotonic() - t0, 1))
 
 
@@ -704,6 +722,10 @@ def main() -> int:
     p.add_argument("--rate", type=int, default=100, help="events per second in the burst (default 100)")
     p.add_argument("--count", type=int, default=200, help="events in the burst (default 200)")
     p.add_argument("--timeout", dest="timeout_s", type=float, default=10, help="seconds to wait for an answer")
+    p.add_argument(
+        "--settle", dest="settle_s", type=float, default=10, help="seconds the work may take after the answer (10)"
+    )
+    p.add_argument("--allow-unverified", action="store_true", help="exit code 0 also when something was not checked")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     a = p.parse_args()
     secret = os.environ.get(a.secret_env)
@@ -711,7 +733,7 @@ def main() -> int:
         print(f"set the environment variable {a.secret_env} to the webhook secret", file=sys.stderr)
         return 2
     allow = Allow("localhost,127.0.0.0/8,::1/128," + os.environ.get("SURGE_EGRESS_ALLOW", ""))
-    options = {k: getattr(a, k) for k in ("probe_url", "control_url", "rate", "count", "timeout_s")}
+    options = {k: getattr(a, k) for k in ("probe_url", "control_url", "rate", "count", "timeout_s", "settle_s")}
     try:
         report = asyncio.run(
             simulate(a.url, SourceKind(a.kind), secret, allow=allow, key=own_key(), only=a.only, **options)
@@ -720,6 +742,8 @@ def main() -> int:
         print(f"not started: {e}", file=sys.stderr)
         return 2
     print(json.dumps(report.as_dict(), indent=1) if a.json else report.text())
+    if report.status == "unverified":
+        return 0 if a.allow_unverified else 3
     return 0 if report.status == "passed" else 1
 
 

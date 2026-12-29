@@ -24,7 +24,7 @@ The same is on the screen (*Receiver check*) and in the API (`POST /v1/simulatio
 
 ## 2. Let it see whether the work was done once
 
-From outside, only your *answer* is visible: `200`. Whether the order was created once or three times is not. That is why the result then says `unverified` and never `passed`. To let it look, add a small endpoint to your test build that counts the work per event id:
+From outside, only your *answer* is visible: `200`. Whether the order was created once or three times is not. That is why the result then says `unverified` and never `passed`, for the single check and for the whole run. To let it look, add a small endpoint to your test build that counts the work per event id:
 
 ```
 GET /webhook-effects?prefix=<text>
@@ -40,6 +40,18 @@ SECRET=whsec_... make check-receiver URL=http://my-app:3000/webhooks PROBE=http:
 The code for this endpoint, and for everything the check asks for, is in [examples/receiver.py](../examples/receiver.py). `make example` starts it, so you can see a receiver that passes before you test yours.
 
 ## 3. Read the result
+
+The first line and the exit code say how the whole run ended. (`make` reports every error as 2. In CI, call the command that `make check-receiver` runs, then you see these numbers.)
+
+| result | exit code | meaning |
+|---|---:|---|
+| `passed` | 0 | everything was checked, no mistake found |
+| `failed` | 1 | at least one check found a mistake |
+| not started | 2 | wrong URL, unknown host, or a target that is not allowed |
+| `unverified` | 3 | no mistake found, but not everything could be checked: no `PROBE`, or the limit for this target was reached. `python -m app.simulator --allow-unverified` turns this into 0 |
+
+If your application does the work after the answer, the check waits up to 10 seconds for it (`--settle` changes that) and until the counts have stopped changing.
+
 
 | failed | usual reason | repair |
 |---|---|---|

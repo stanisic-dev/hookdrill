@@ -23,6 +23,11 @@ KEY = "private-key-behind-the-ownership-token"
 Serve = Callable[[Any], Awaitable[str]]
 
 
+@pytest.fixture(autouse=True)
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(simulator, "QUIET_S", 0.4)
+
+
 @pytest_asyncio.fixture
 async def serve() -> AsyncIterator[Serve]:
     running = []
@@ -131,7 +136,7 @@ class Naive:
         ("last one wins", "out_of_order", "ended with version 2"),
         ("exception on odd content", "bad_content", "HTTP 500"),
         ("small body limit", "calls", "HTTP 413"),
-        ("answers before storing", "burst", "never done"),
+        ("answers before storing", "burst", "not done"),
     ],
 )
 async def test_every_mistake_is_found_by_its_scenario(serve, mistake, scenario, expected):
@@ -152,6 +157,45 @@ async def test_what_cannot_be_seen_is_unverified_and_never_passed(serve):
         "out_of_order": "unverified",
         "receiver_500": "skipped",
     }
+
+
+class Slow(Naive):
+    """Answers at once and works later from a queue, without looking whether it has done the event before."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["method"] != "POST":
+            return await super().__call__(scope, receive, send)
+        body = b""
+        while (m := await receive()).get("more_body") or m.get("body"):
+            body += m.get("body", b"")
+            if not m.get("more_body"):
+                break
+        id_ = json.loads(body)["id"]
+        self.jobs = getattr(self, "jobs", 0) + 1
+        asyncio.get_running_loop().call_later(
+            0.1 * self.jobs, lambda: self.effects.__setitem__(id_, self.effects.get(id_, 0) + 1)
+        )
+        await self.answer(send, 200, b"")
+
+
+async def test_work_that_is_repeated_later_is_found(serve):
+    report = await simulate_all(await serve(Slow()), "duplicates", control_url=None)
+    assert "more than once" in by_name(report)["duplicates"].why, report.text()
+
+
+async def test_unverified_is_not_a_pass(serve, monkeypatch, capsys):
+    base = await serve(Naive("no memory"))
+    report = await simulate_all(base, "duplicates", probe_url=None, control_url=None)
+    assert report.status == "unverified" and "not a pass" in report.text()
+
+    async def fake(*_: Any, **__: Any) -> Report:
+        return report
+
+    monkeypatch.setattr(simulator, "simulate", fake)
+    monkeypatch.setenv("SURGE_SIM_SECRET", SECRET)
+    for extra, code in (([], 3), (["--allow-unverified"], 0)):
+        monkeypatch.setattr("sys.argv", ["surge-sim", "--url", base, *extra])
+        assert await asyncio.to_thread(simulator.main) == code
 
 
 async def test_a_probe_without_versions_is_not_a_failure(serve):
@@ -203,7 +247,20 @@ async def test_a_public_host_must_prove_ownership_before_anything_is_sent(serve,
     host.paths.clear()
     report = await simulate_all(base, "burst", "mass_replies", "calls", "duplicates", count=5000, rate=5000)
     assert report.requests <= 60 and host.paths.count("/hook") <= 60  # the hard limit holds for the whole run
-    assert "the limit for this target" in report.text() and report.status == "passed"
+    assert "the limit for this target" in report.text() and report.status == "unverified"
+
+
+async def test_looking_inside_counts_as_well(serve, monkeypatch):
+    """probe_url and control_url are requests to somebody's host like all the others."""
+    monkeypatch.setattr(simulator, "is_public", lambda address: True)
+    monkeypatch.setattr(simulator, "PROVEN", Limits(rate=100, requests=40, parallel=3))
+    monkeypatch.setenv("SURGE_ENCRYPTION_KEY", KEY)
+    host = Host("")
+    base = await serve(host)
+    host.token = simulator.challenge_token(KEY, base)
+    report = await simulate_all(base, "valid", "duplicates", "impatient", "out_of_order", probe_url=base + "/effects")
+    asked = [p for p in host.paths if p != simulator.CHALLENGE_PATH]
+    assert "/effects" in asked and len(asked) == report.requests <= 40
 
 
 async def test_without_a_home_directory_only_local_targets_work(serve, monkeypatch, tmp_path):

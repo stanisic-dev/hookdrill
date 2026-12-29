@@ -53,7 +53,7 @@ class Simulation(BaseModel):
     id: UUID
     url: str
     kind: SourceKind
-    status: Literal["running", "passed", "failed", "error"]
+    status: Literal["running", "passed", "unverified", "failed", "error"]
     report: dict[str, Any] | None = Field(description="Per scenario: status, why, and how to fix it")
     error: str | None
     created_at: datetime

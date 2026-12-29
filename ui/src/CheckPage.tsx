@@ -107,7 +107,7 @@ export function CheckPage() {
           <select value={run?.id} onChange={(e) => setShown(e.target.value)}>
             {runs.map((r) => (
               <option key={r.id} value={r.id}>
-                {day(r.created_at)} · {r.status}
+                {day(r.created_at)} · {r.status === "unverified" ? "not everything provable" : r.status}
               </option>
             ))}
           </select>
@@ -123,11 +123,16 @@ function ReportView({ run }: { run: Simulation }) {
   if (!run.report) return <Problem>{run.error ?? "The check stopped"}</Problem>;
   const report = run.report as unknown as Report;
   const failed = report.results.filter((r) => r.status === "failed").length;
+  const open = !failed && run.status === "unverified";
   return (
     <div data-testid="report">
       <div className="summary">
-        <Pill tone={failed ? "bad" : "good"} icon={failed ? "cross" : "check"}>
-          {failed ? `${failed} of ${report.results.length} failed` : "No mistake found"}
+        <Pill tone={failed ? "bad" : open ? "warn" : "good"} icon={failed ? "cross" : open ? "warn" : "check"}>
+          {failed
+            ? `${failed} of ${report.results.length} failed`
+            : open
+              ? "No mistake found, but not everything could be checked"
+              : "No mistake found"}
         </Pill>
         <span className="dim">
           {report.requests} requests in {Math.round(report.seconds)} s to {run.url}
