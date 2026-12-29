@@ -32,6 +32,8 @@ Measured on 2026-12-29, the million at commit `5c5a209`, the short runs at `480a
 * Separately (*split*, worst of three): receiving 742 per second with the workers stopped and 1,500 offered (about one in ten was refused), forwarding 675 per second with nothing arriving.
 * CPU per webhook: 10.3 ms in total, of it Postgres 2.41, API 3.52, workers 2.56.
 
+**After the independent review** the intake, the group commit and the worker were repaired ([review](review.md)), so the short run was made three more times, at commit `2a2fd1d`: 477, 479 and 424 accepted per second, answer p95 1,683, 1,399 and 3,753 ms, 0, 0 and 2,468 refused, the same ids on all sides each time (`after-1` to `after-3` in the raw output). Before the repairs: 480, 435 and 482. The difference is smaller than the difference between two runs, so nothing says that the repairs cost speed. The million itself was not repeated.
+
 **A first attempt was stopped.** After 15 minutes it had accepted 408,793 webhooks, 453 per second. With what was refused and what k6 could not send, it would have ended below a million. The run above was started again from zero with more time (`EXTRA=20`). The stopped one was not compared.
 
 **How the rate was chosen.** One minute each at 600, 800, 1,000 and 1,200 offered per second gave 552, 615, 712 and 606 accepted, with 0, 2,545, 4,776 and 13,635 refusals ([raw output](../loadtest/results/million/find.txt)). More offers brought mostly more refusals, so the long run was made with 500.

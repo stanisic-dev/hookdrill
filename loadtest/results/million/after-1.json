@@ -1,0 +1,83 @@
+{
+ "name": "after-1",
+ "mode": "run",
+ "commit": "2a2fd1d",
+ "ended": "2026-12-29T11:10:02+00:00",
+ "cpu_budget": {
+  "APIS": "4",
+  "WORKERS": "4",
+  "PG_CPUS": "4.0"
+ },
+ "offered_per_s": 500,
+ "wanted": 60000,
+ "accepted": 60028,
+ "receiving": {
+  "seconds": 125.9,
+  "per_s": 476.7,
+  "answer_ms": {
+   "med": 514,
+   "p(95)": 1683,
+   "p(99)": 2446,
+   "max": 3490
+  },
+  "refused_503": 0,
+  "errors": 0,
+  "not_sent_by_k6": 1248,
+  "duplicates_recognised": 1225,
+  "per_s_each_minute": [
+   469,
+   489
+  ]
+ },
+ "forwarding": {
+  "seconds": 127.2,
+  "per_s": 472.1,
+  "attempts": 63214,
+  "end_to_end_s": {
+   "p50": 1.01,
+   "p95": 2.42,
+   "max": 6.73
+  },
+  "per_s_each_minute": [
+   467,
+   477
+  ]
+ },
+ "waiting_when_sending_ended": 0,
+ "host_waited_for_cpu_percent": 73.7,
+ "cpu_s": {
+  "postgres": 161.6,
+  "redis": 19.7,
+  "api": 229.8,
+  "worker": 167.3,
+  "receiver": 62.4,
+  "lb": 24.7
+ },
+ "cpu_ms_per_webhook": {
+  "postgres": 2.69,
+  "redis": 0.33,
+  "api": 3.83,
+  "worker": 2.79,
+  "receiver": 1.04,
+  "lb": 0.41
+ },
+ "database_mb": 112,
+ "ids": {
+  "promised": 60028,
+  "stored": 60028,
+  "delivered": 60028,
+  "done_by_receiver": 60028,
+  "repeated_at_receiver": 0,
+  "promised_twice": 0,
+  "promised_but_not_stored": 0,
+  "stored_but_refused": 0,
+  "stored_twice": 0,
+  "stored_but_not_delivered": 0,
+  "delivered_but_not_done": 0,
+  "done_but_not_delivered": 0,
+  "done_twice": 0,
+  "ok": true
+ },
+ "all_wanted_accepted": true,
+ "sha256_of_promised_ids": "911b6ce0a3c8be637d6eb17681bca2d6c821d9120233d1f652671dd3d03a229d"
+}
