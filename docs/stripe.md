@@ -10,6 +10,8 @@
    stripe listen --all-snapshot --forward-to localhost:8000/webhooks/stripe
    ```
 
+   If it says `unknown flag: --all-snapshot`, your version of the CLI is an older one: leave the flag out.
+
 2. In another terminal, connect your application with this secret ([which URL?](connect.md#where-is-your-application)):
 
    ```bash
