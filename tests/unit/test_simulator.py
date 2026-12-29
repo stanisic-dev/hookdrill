@@ -182,6 +182,13 @@ class Host(TestReceiver):
         await super().__call__(scope, receive, send)
 
 
+async def test_a_burst_that_is_accepted_slowly_says_so(serve, monkeypatch):
+    base = await serve(TestReceiver(SECRET, SourceKind.generic))
+    assert "SLOW" not in by_name(await simulate_all(base, "burst"))["burst"].why
+    monkeypatch.setattr(simulator, "SLOW_MS", 0)
+    assert "SLOW: GitHub" in by_name(await simulate_all(base, "burst"))["burst"].why
+
+
 async def test_a_public_host_must_prove_ownership_before_anything_is_sent(serve, monkeypatch):
     monkeypatch.setattr(simulator, "is_public", lambda address: True)
     monkeypatch.setattr(simulator, "PROVEN", Limits(rate=100, requests=60, parallel=3))

@@ -212,6 +212,7 @@ IDEMPOTENT = (
     "Remember the ids of events you have finished, in the same database transaction as the work, "
     "and answer 200 when an id comes again."
 )
+SLOW_MS = 5000  # half of the time GitHub waits for an answer
 ANSWER_FIRST = "Check the signature, store the event, answer 200, and do the slow work afterwards from a queue."
 
 
@@ -369,6 +370,8 @@ class Simulation:
         if repeated:
             first = summary([g[0] for g in got if len(g) > 1])
             ok += f" ({repeated} only after a retry: {first})"
+        if numbers["p95_ms"] > SLOW_MS:
+            ok += ". That is SLOW: GitHub, for example, gives up after 10 seconds"
         return await self.effects("burst", ok, "burst-", [e.id for e in evs], **numbers)
 
     async def duplicates(self) -> Result:
