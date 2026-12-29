@@ -6,9 +6,11 @@ Shopify, your own systems) and your application:
 * it checks the signature, stores the webhook and answers, so the sender never waits for your code;
 * it forwards the webhook to your application and **keeps trying** when your application is down or answers with an error;
 * it keeps the history of every try, and you can send one webhook or a whole group again;
-* it tells you what happened, through a REST API and metrics.
+* it shows you what happened, live on a screen, through a REST API and with metrics.
 
 Without something like this, a webhook that arrives during your deploy is often simply gone.
+
+![Live page while the receiver is down](docs/img/live.png)
 
 ```
 git clone <this repository> && cd triage-pipeline
@@ -32,16 +34,33 @@ sends a really signed webhook, breaks the receiver on purpose and shows how the 
    -> delivered
 ```
 
-Then: API on http://localhost:8000 (interactive documentation at `/docs`), test receiver on http://localhost:9000.
+Then: screen on http://localhost:8000 (log in with `SURGE_BOOTSTRAP_API_KEY` from `.env`), API documentation at `/docs`, test receiver on http://localhost:9000.
 Ports taken? `SURGE_PORT=8100 RECEIVER_PORT=9100 make demo`. Stop with `make down`; `make clean` also deletes the data.
 
-**Status.** This is a portfolio project. It has not run in production for anyone, and there is no web interface yet.
+**Status.** This is a portfolio project. It has not run in production for anyone.
 AI coding agents wrote the code. The author set the requirements, made the architecture decisions
 ([docs/adr](docs/adr/README.md)), and is responsible for how it is verified and operated.
 
+## The screen
+
+| | |
+|---|---|
+| **Live** | what comes in, goes out and fails, second by second; workers; six practice faults |
+| **Deliveries** | every delivery with its history: each try, the pause before it, status, answer, which worker |
+| **Dead letters** | what Surge gave up on, and *Replay* for one or for all |
+| **Connections** | sources and destinations, and a signed test webhook at the press of a button |
+| **Receiver check** | sends your receiver duplicates, bursts and forgeries, and says what it does wrong |
+
+![History of one delivery](docs/img/history.png)
+
+Try this: add the test receiver as a destination, add a source, send a test webhook. Then press *Receiver is down* and watch 25 webhooks wait, get retried, and arrive.
+
+The practice faults only accept sources that send to the test receiver. **For real traffic set `SURGE_LAB=false` in `.env`**: one of them kills a worker.
+The screen works without mouse, in dark and light, and on a phone. How it stays up to date when the connection breaks or an API process dies: [ADR 16](docs/adr/0016-live-channel.md).
+
 ## Use it for your own webhooks
 
-The admin key is in `.env`. Two calls are enough: *where to forward*, and *who is sending*.
+On the screen, or with the API. The admin key is in `.env`. Two calls are enough: *where to forward*, and *who is sending*.
 
 ```bash
 KEY=$(grep SURGE_BOOTSTRAP_API_KEY .env | cut -d= -f2-)
@@ -250,19 +269,35 @@ flowchart LR
 | `app/worker.py`, `app/retry.py` | forwarding, retries, recovery |
 | `app/egress.py` | the only place that sends requests; SSRF protection |
 | `app/v1.py`, `app/auth.py` | REST API, keys, rate limit |
+| `app/live.py`, `ui/src/live.ts` | the live channel, both ends |
+| `app/lab.py` | test webhooks, practice faults |
+| `ui/` | the screen |
 | `app/simulator.py`, `drills/run.py` | the simulator, the drills |
 | `app/migrations/` | database schema |
 
 A destination can also have `"kind": "triage"`: a built-in example of an application behind the gateway, in which a language model
 sorts support tickets. It uses a mock by default and never calls a real model without your key.
 
+## Monitoring
+
 `make monitoring` adds Grafana (:3000), Prometheus (:9090) and Jaeger (:16686). Settings: [.env.example](.env.example) and `app/config.py`.
+
+Surge has two objectives (SLO), and Prometheus calculates how fast the allowed failures are being used up:
+
+* **99.9 %** of webhooks are stored; a wrong signature is the sender's mistake and does not count;
+* for **99 %** of deliveries the first try starts **within 5 seconds**.
+
+There are 12 alerts. Each has a test (`make alerts`) and a section in the [runbook](docs/runbook.md) that says what to do. Tests with invented numbers were not enough: when we stopped all workers of a running system, a wrong alert fired
+and the queue depth stood still ([ADR 18](docs/adr/0018-slo-and-alerts.md)). There is no Alertmanager here, so nobody gets called; you see alerts in Prometheus and as marks in Grafana.
+
+![Grafana after all workers were stopped for 110 seconds](docs/img/grafana.png)
 
 ## Tests
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && make dev
-make ci          # or one of: make lint, unit, integration, audit, image
+make ci          # or one of: make lint, unit, integration, audit, alerts, ui, image
+make e2e         # the screen in a real browser (Node 22); then make e2e-down
 ```
 
 Integration tests use a real Postgres and Redis (started by Docker) and a real HTTP receiver. They cover, among other things: a worker that
@@ -270,7 +305,10 @@ dies after the receiver did the work but before the answer was recorded, a worke
 replays, and pagination while new rows arrive. Signature checks are compared with the test vector GitHub publishes and with
 the official Stripe and Standard Webhooks libraries.
 
-GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs the same `make` targets plus `make demo`, `make simulate` and `make drill-all`. **It has never run yet**: it runs for the first time
+The browser tests run against two API processes behind nginx. They add a connection, send a webhook, break the receiver and wait for the recovery; replay dead letters; kill a worker;
+kill the API process the browser is connected to; stop Redis; and look for text that is cut off at 1440, 768 and 390 pixels.
+
+GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs the same `make` targets plus `make e2e`, `make demo`, `make simulate` and `make drill-all`. **It has never run yet**: it runs for the first time
 when this version is pushed. Until then, the only evidence is that every step passes locally.
 
 ## Load test

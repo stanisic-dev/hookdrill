@@ -17,3 +17,7 @@ One page per decision: the problem, what was chosen, what was rejected, what it 
 * [0013](0013-pgbouncer.md) PgBouncer is supported, but not part of the default setup
 * [0014](0014-aiohttp.md) aiohttp for outgoing requests
 * [0015](0015-simulator-targets.md) The simulator may only test what you control
+* [0016](0016-live-channel.md) The live view uses a WebSocket, fed by a Redis stream
+* [0017](0017-screen.md) A small React screen, served by the API, with the key in the tab
+* [0018](0018-slo-and-alerts.md) Two promises, and alerts on how fast they are being broken
+* [0019](0019-practice-faults.md) Practice faults have buttons, but only for the test receiver
