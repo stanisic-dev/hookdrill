@@ -147,6 +147,7 @@ Known limits:
 * On a late retry or replay the *original* Stripe signature is older than Stripe's 5 minutes. Verify the signature by Surge instead.
 * GitHub's "Redeliver" button reuses the id, so Surge answers "duplicate". Use the Surge replay.
 * Bodies up to 1 MiB. Events are deleted 30 days after arrival, unless still unfinished. A source without a destination stores events but never forwards them later.
+* No daily limit for the cost of the language model in the triage example. Each ticket costs at most two calls, but nothing limits the number of tickets.
 * While Redis is down the REST API rate limit is off, and so is the limit on waiting deliveries: webhooks are accepted as long as Postgres can store them.
 
 ### Protection against misuse
