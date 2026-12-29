@@ -120,3 +120,15 @@ If it lasts longer, watch the number of waiting deliveries: at `SURGE_MAX_BACKLO
 1. `docker compose logs --since 30m worker | tail -50`: the lines right before each start.
 2. Nothing in the log and exit code 137 in `docker compose ps -a`: killed because of memory. Lower `SURGE_WORKER_CONCURRENCY`.
 3. Did somebody press *A worker crashes* on the Live page? That kills one worker on purpose. `SURGE_LAB=false` turns it off.
+
+## Afterwards: how many were late?
+
+Do not take this number from Grafana. After a restart, Prometheus misses what a worker did before it was read for the first time. Postgres has every try:
+
+```
+docker compose exec postgres psql -U surge -c "
+  SELECT count(*) AS first_tries, count(*) FILTER (WHERE a.started_at - d.created_at > interval '5 s') AS late,
+         max(a.started_at - d.created_at) AS longest
+  FROM delivery_attempts a JOIN deliveries d ON d.id = a.delivery_id
+  WHERE a.round = 1 AND a.attempt = 1 AND d.created_at > now() - interval '1 hour'"
+```

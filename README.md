@@ -292,6 +292,8 @@ and the queue depth stood still ([ADR 18](docs/adr/0018-slo-and-alerts.md)). The
 
 ![Grafana after all workers were stopped for 110 seconds](docs/img/grafana.png)
 
+*All workers were stopped for 110 seconds, then started again. 1,047 webhooks were sent, all were delivered, 444 of them started late.*
+
 ## Tests
 
 ```bash

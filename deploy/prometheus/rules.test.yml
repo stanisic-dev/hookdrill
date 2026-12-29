@@ -1,6 +1,8 @@
 # make alerts. Each alert is shown the situation it is for, and one that looks similar but must stay quiet.
 rule_files: [rules.yml]
 evaluation_interval: 1m
+# Alerts read what the first group has just calculated. Without a fixed order the numbers change from run to run.
+group_eval_order: [surge-slo, surge-slo-alerts, surge-parts]
 tests:
   - name: 5 % of the webhooks are refused
     interval: 1m
@@ -25,6 +27,31 @@ tests:
       - { eval_time: 50m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 5% of the time", runbook: docs/runbook.md#surgerefuseswebhooksfast } }] }
       - { eval_time: 96m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
 
+  # The fast alerts have two halves, joined by "or". Each half needs a case that only it can catch.
+  - name: only the short windows see it. Six good hours, then every tenth one fails for 15 minutes
+    interval: 1m
+    input_series:
+      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+100x360 36000+90x30" }
+      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0x360 0+10x30" }
+      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+100x360 36000+70x30" }
+      - { series: "surge_first_try_seconds_count", values: "0+100x391" }
+    alert_rule_test:
+      - { eval_time: 6h, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
+      - { eval_time: 375m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 2.373% of the time", runbook: docs/runbook.md#surgerefuseswebhooksfast } }] }
+      - { eval_time: 6h, alertname: SurgeDeliversLateFast, exp_alerts: [] }
+      - { eval_time: 395m, alertname: SurgeDeliversLateFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The first try starts too late 17.86% of the time", runbook: docs/runbook.md#surgedeliverslatefast } }] }
+
+  - name: only the long windows see it. 1 % is refused and 10 % start late, for more than six hours
+    interval: 1m
+    input_series:
+      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+99x400" }
+      - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0+1x400" }
+      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+90x400" }
+      - { series: "surge_first_try_seconds_count", values: "0+100x400" }
+    alert_rule_test:
+      - { eval_time: 390m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Webhooks are not accepted 1% of the time", runbook: docs/runbook.md#surgerefuseswebhooksfast } }] }
+      - { eval_time: 390m, alertname: SurgeDeliversLateFast, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The first try starts too late 10% of the time", runbook: docs/runbook.md#surgedeliverslatefast } }] }
+
   - name: strangers send wrong signatures all day, and one of five real webhooks fails
     interval: 1m
     input_series:
@@ -33,21 +60,6 @@ tests:
       - { series: 'surge_webhooks_total{source="-",outcome="error"}', values: "0x62 1x57" }
     alert_rule_test:
       - { eval_time: 66m, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
-
-  - name: 0.2 % fail for three days. No emergency, but the budget will not last
-    interval: 10m
-    input_series:
-      - { series: 'surge_webhooks_total{source="shop",outcome="accepted"}', values: "0+998x450" }
-      - { series: 'surge_webhooks_total{source="-",outcome="overloaded"}', values: "0+2x450" }
-    alert_rule_test:
-      - { eval_time: 73h, alertname: SurgeRefusesWebhooksFast, exp_alerts: [] }
-      - eval_time: 73h
-        alertname: SurgeRefusesWebhooksSlow
-        exp_alerts:
-          - exp_labels: { severity: ticket }
-            exp_annotations:
-              summary: "Webhooks are not accepted 0.2% of the time, slowly but for days"
-              runbook: docs/runbook.md#surgerefuseswebhooksslow
 
   - name: every fifth delivery starts later than 5 s
     interval: 1m
@@ -62,21 +74,6 @@ tests:
             exp_annotations:
               summary: "The first try starts too late 20% of the time"
               runbook: docs/runbook.md#surgedeliverslatefast
-
-  - name: 2 % start late for three days
-    interval: 10m
-    input_series:
-      - { series: 'surge_first_try_seconds_bucket{le="5.0"}', values: "0+980x450" }
-      - { series: "surge_first_try_seconds_count", values: "0+1000x450" }
-    alert_rule_test:
-      - { eval_time: 73h, alertname: SurgeDeliversLateFast, exp_alerts: [] }
-      - eval_time: 73h
-        alertname: SurgeDeliversLateSlow
-        exp_alerts:
-          - exp_labels: { severity: ticket }
-            exp_annotations:
-              summary: "The first try starts too late 2% of the time, slowly but for days"
-              runbook: docs/runbook.md#surgedeliverslateslow
 
   - name: one of two API and worker processes is gone, then the other one too
     interval: 15s

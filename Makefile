@@ -61,7 +61,7 @@ openapi:         ## regenerate openapi.json
 
 alerts:          ## alert rules: valid, and each fires when it should (Docker)
 	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 check rules rules.yml
-	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 test rules rules.test.yml
+	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 test rules rules.test.yml rules.days.test.yml
 
 # The screen (ui/). Needs Node 22; not needed to run Surge, the image builds it.
 ui-install:

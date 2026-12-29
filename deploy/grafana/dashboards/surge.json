@@ -59,7 +59,7 @@
    "id": 21,
    "type": "stat",
    "title": "First try within 5 s, last hour",
-   "description": "SLO: for 99 % of deliveries the first request to the destination starts within 5 seconds. How long the destination takes is not Surge's to promise.",
+   "description": "SLO: for 99 % of deliveries the first request to the destination starts within 5 seconds. How long the destination takes is not Surge's to promise. After a restart, what a worker did before Prometheus read it for the first time can be missing here. For exact numbers after an incident ask Postgres (docs/runbook.md).",
    "gridPos": {
     "x": 6,
     "y": 0,
@@ -398,7 +398,8 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "short"
+     "unit": "short",
+     "noValue": "none"
     },
     "overrides": []
    },
@@ -495,7 +496,8 @@
      "expr": "sum by (outcome) (rate(surge_delivery_attempts_total[1m]))",
      "legendFormat": "out: {{outcome}}"
     }
-   ]
+   ],
+   "description": "After a restart, what a worker did before Prometheus read it for the first time can be missing here. For exact numbers after an incident ask Postgres (docs/runbook.md)."
   },
   {
    "id": 8,
@@ -520,17 +522,17 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "histogram_quantile(0.5, sum by (le) (rate(surge_end_to_end_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))",
      "legendFormat": "e2e p50"
     },
     {
      "refId": "B",
-     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))",
      "legendFormat": "e2e p95"
     },
     {
      "refId": "C",
-     "expr": "histogram_quantile(0.99, sum by (le) (rate(surge_end_to_end_seconds_bucket[1m])))",
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(surge_end_to_end_seconds_bucket[5m])))",
      "legendFormat": "e2e p99"
     },
     {
@@ -538,7 +540,8 @@
      "expr": "histogram_quantile(0.95, sum by (le) (rate(surge_ingest_seconds_bucket[1m])))",
      "legendFormat": "ingest p95"
     }
-   ]
+   ],
+   "description": "After a restart, what a worker did before Prometheus read it for the first time can be missing here. For exact numbers after an incident ask Postgres (docs/runbook.md)."
   },
   {
    "id": 9,

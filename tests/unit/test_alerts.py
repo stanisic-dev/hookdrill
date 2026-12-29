@@ -14,7 +14,7 @@ METRIC = re.compile(r"\bsurge_[a-z0-9_]+")
 
 def test_every_alert_has_a_severity_a_test_and_a_page_in_the_runbook() -> None:
     runbook = (ROOT / "docs/runbook.md").read_text()
-    tested = (ROOT / "deploy/prometheus/rules.test.yml").read_text()
+    tested = "".join(p.read_text() for p in (ROOT / "deploy/prometheus").glob("*.test.yml"))
     assert len(ALERTS) >= 12
     for name, block in ALERTS.items():
         assert re.search(r"severity: (page|ticket)", block), name
