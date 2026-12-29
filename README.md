@@ -114,8 +114,10 @@ have finished, in the same database transaction as the work itself.
 | your application is down | retries with growing, random pauses; then `dead` until you replay it |
 | the sender sends the same event twice | stored once, answered `200 {"duplicate": true}` |
 | a worker dies in the middle of a request | another worker takes over after 45 s; the history shows `abandoned`; **a repeated request is possible** |
+| the API dies after storing a webhook, before answering | the sender gets no answer and sends it again: answered as a duplicate; the stored one is delivered after 5 minutes at the latest |
+| Redis is down | webhooks are still accepted; delivery continues when Redis is back |
 | Redis loses its data | Postgres knows what is unfinished; the work is put back in the queue |
-| Postgres is down | webhooks are refused with a 5xx; the sender has to retry (GitHub does not do it by itself) |
+| Postgres is down or does not answer | webhooks are refused with `503`; the sender has to retry (GitHub does not do it by itself) |
 | too much traffic | `503` with `Retry-After`, nothing stored: a refusal on purpose, not a crash |
 
 Known limits:
@@ -126,13 +128,78 @@ Known limits:
 * On a late retry or replay the *original* Stripe signature is older than Stripe's 5 minutes. Verify the signature by Surge instead.
 * GitHub's "Redeliver" button reuses the id, so Surge answers "duplicate". Use the Surge replay.
 * Bodies up to 1 MiB. Events are deleted 30 days after arrival, unless still unfinished. A source without a destination stores events but never forwards them later.
-* While Redis is down the REST API rate limit is off.
+* While Redis is down the REST API rate limit is off, and so is the limit on waiting deliveries: webhooks are accepted as long as Postgres can store them.
 
 ### Protection against misuse
 
 A gateway that sends requests to any URL is a tool for reaching internal networks (SSRF). Surge resolves the host itself,
 refuses every address that is not public, and connects to exactly the address it checked; redirects are not followed, and plain
 `http` is refused. Exceptions are listed by the operator in `SURGE_EGRESS_ALLOW`; link-local addresses (cloud metadata) are never allowed.
+
+## Test your own receiver
+
+The simulator plays a provider on a bad day and tells you what your application does wrong:
+
+```bash
+pip install .          # or: make simulate, which attacks the test receiver of this repository
+SURGE_SIM_SECRET=… surge-sim --url http://localhost:3000/webhooks --kind github --probe http://localhost:3000/webhook-effects
+```
+
+```
+Receiver http://localhost:9000/hook (standard): 338 requests in 6 s
+
+PASSED     valid           answered HTTP 200 in 7 ms
+PASSED     burst           200 events at 100/s accepted, p95 18 ms, and the work was done exactly once per event
+PASSED     duplicates      24 copies of 5 events answered 2xx, and the work was done exactly once per event
+PASSED     out_of_order    the newest version stayed, older ones did not overwrite it
+PASSED     impatient       5 events sent twice (the receiver answered within 30 ms, too fast to hang up on it), and the work was done exactly once per event
+PASSED     broken_upload   the complete event was accepted after a broken one, and the work was done exactly once per event
+PASSED     slow_upload     a normal webhook was answered in 4 ms next to 10 slow senders
+PASSED     bad_signature   refused: signed with another secret, no signature, changed after signing, a day old (replay)
+PASSED     bad_content     6 odd but signed requests, none answered 5xx
+PASSED     mass_replies    50 replies to one conversation accepted, and the work was done exactly once per event
+PASSED     calls           20 events of 5 calls accepted, transcripts of 192 KB, and the work was done exactly once per event
+PASSED     receiver_500    the receiver answered with an error (HTTP 500), delivered at try 3, and the work was done exactly once per event
+PASSED     receiver_slow   the receiver was too slow (no answer in time), delivered at try 2, and the work was done exactly once per event
+PASSED     receiver_drops  the connection broke before the answer (connection failed), delivered at try 2, and the work was done exactly once per event
+
+PASSED: 14 passed
+```
+
+(`make simulate`, 2026-12-29, commit `8efd2dc`)
+
+It sends a burst, repeated events, events in the wrong order, events again after it hung up, half requests, very slow requests, forged and old signatures, odd content, 50 replies to one conversation at the same moment, and phone calls with large
+transcripts. With `--control` it also makes the receiver fail, answer too late or cut the connection. The same runs through the API: `POST /v1/simulations`, for example with the id of a saved destination.
+
+* From outside only the *answer* is visible. Whether the work was done once or three times can be checked only if your application offers a small `--probe` endpoint
+  (format: top of [app/simulator.py](app/simulator.py)). Without it the result is `unverified`, never `passed`.
+* It is not a tool for attacks. Local addresses and hosts in `SURGE_EGRESS_ALLOW` can be tested directly. A public host must first serve a token that proves that you control it, and then gets at most 20 requests per second
+  and 1,000 in total. Other private addresses are refused.
+
+## Break it yourself
+
+```bash
+make drill-all         # about 6 minutes, an own empty system, nothing left behind
+make drill-redis_down  # one of them
+```
+
+```
+PASS  worker_killed      10 checks     22 s
+PASS  api_killed         10 checks     24 s
+PASS  redis_down         10 checks     66 s
+PASS  db_slow            10 checks     38 s
+PASS  destination_down   10 checks     19 s
+PASS  llm_down            9 checks     64 s
+PASS  duplicate_storm    10 checks     18 s
+PASS  poison             18 checks     23 s
+PASS  spike_10x          10 checks     24 s
+```
+
+(2026-12-29, commit `8efd2dc`, the second of two runs in a row; both passed. The full text is in [drills/example-output.txt](drills/example-output.txt).) Earlier versions of the drills sometimes failed on this busy machine, although no webhook was lost:
+the fault came after the last webhook, or hit a worker that had nothing to do. A drill that hits nothing has to fail. Now they send until the fault is over, and try a kill or a spike up to three times until it hits.
+
+Every drill sends webhooks, breaks something, repairs it, sends again what was not accepted (as providers do) and then compares **ids, not totals**: accepted by the API → stored in Postgres → done by the receiver. It also has
+to show that the fault really hit; a test that passes because nothing broke proves nothing.
 
 ## REST API
 
@@ -146,6 +213,7 @@ refuses every address that is not public, and connects to exactly the address it
 | `POST /v1/deliveries/replay` | send a group again: by destination, status and time |
 | `GET /v1/events`, `GET /v1/events/{id}` | received webhooks |
 | `/v1/sources`, `/v1/destinations` | configuration; secrets are replaced with `PATCH` |
+| `POST /v1/simulations`, `GET /v1/simulations/{id}` | test a receiver, read the report |
 | `/v1/keys` | API keys with the permission `read`, `replay` or `admin` |
 
 Keys are stored as SHA-256 hashes. Each key may make 10 requests per second (bursts up to 50); above that the answer is `429` with `Retry-After`.
@@ -170,16 +238,19 @@ flowchart LR
 * **Postgres is the truth, Redis only carries ids.** A lost Redis message costs time, never a webhook.
 * **One SQL statement per state change**, valid only from the expected state. A worker proves its ownership with a *lease*, so one that was
   too slow cannot overwrite the result of the worker that took over.
+* **Webhooks are written in groups.** What arrives while a write is running goes into the next one: one commit for many webhooks, no waiting when there is no load.
 * **A stopped worker loses nothing**: its messages stay unacknowledged and are taken over.
 
 | file | |
 |---|---|
 | `app/ingest.py` | receives webhooks |
 | `app/signatures.py` | the five signature formats |
+| `app/batcher.py` | group commit |
 | `app/deliveries.py` | the state machine in SQL |
 | `app/worker.py`, `app/retry.py` | forwarding, retries, recovery |
 | `app/egress.py` | the only place that sends requests; SSRF protection |
 | `app/v1.py`, `app/auth.py` | REST API, keys, rate limit |
+| `app/simulator.py`, `drills/run.py` | the simulator, the drills |
 | `app/migrations/` | database schema |
 
 A destination can also have `"kind": "triage"`: a built-in example of an application behind the gateway, in which a language model
@@ -199,7 +270,7 @@ dies after the receiver did the work but before the answer was recorded, a worke
 replays, and pagination while new rows arrive. Signature checks are compared with the test vector GitHub publishes and with
 the official Stripe and Standard Webhooks libraries.
 
-GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs the same `make` targets plus `make demo`. **It has never run yet**: it runs for the first time
+GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs the same `make` targets plus `make demo`, `make simulate` and `make drill-all`. **It has never run yet**: it runs for the first time
 when this version is pushed. Until then, the only evidence is that every step passes locally.
 
 ## Load test
@@ -208,30 +279,51 @@ when this version is pushed. Until then, the only evidence is that every step pa
 reads the results from Prometheus and the API. Budget: 2 API and 2 worker processes with 1 CPU each, Postgres 2 CPU, Redis, nginx and the receiver 1 CPU each. The receiver
 answers 5 % of the requests with an error, so retries are part of every run.
 
-Measured on 2026-12-28 at commit `5a252e0`; raw output in [loadtest/results](loadtest/results), table by `loadtest/table.py`:
+Measured on 2026-12-29 at commit `0f9faf8`; raw output in [loadtest/results](loadtest/results), table by `loadtest/table.py`:
 
 | scenario | offered/s | accepted/s | refused on purpose | errors | not sent by k6 | answer p50 | answer p95 | end to end p50 | end to end p95 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| steady50 (**limit missed**) | 50 | 47 | 0 | 0 | 0 | 103 ms | 656 ms | 0.20 s | 1.09 s |
-| steady100 (**limit missed**) | 100 | 92 | 410 | 0 | 0 | 117 ms | 1,062 ms | 0.40 s | 2.27 s |
-| overload300 (**limit missed**) | 300 | 91 | 10,518 | 0 | 637 | 1,077 ms | 2,343 ms | 12.45 s | 28.53 s |
-| backpressure | 300 | 49 | 6,683 | 0 | 225 | 571 ms | 1,535 ms | - | - |
+| steady100 (**limit missed**) | 100 | 98 | 0 | 0 | 0 | 135 ms | 727 ms | 0.21 s | 0.98 s |
+| steady200 (**limit missed**) | 200 | 192 | 0 | 0 | 154 | 254 ms | 1,105 ms | 0.43 s | 1.84 s |
+| steady400 (**limit missed**) | 400 | 369 | 0 | 0 | 1,152 | 355 ms | 1,037 ms | 0.58 s | 2.02 s |
+| overload1000 (**limit missed**) | 1000 | 379 | 12,532 | 0 | 23,930 | 1,050 ms | 2,697 ms | 2.74 s | 9.00 s |
+| backpressure | 400 | 69 | 9,609 | 0 | 283 | 243 ms | 873 ms | - | - |
 
-**Nothing was lost.** The API accepted 26,045 webhooks. Postgres had 26,045 delivered, and 26,045 different ones had arrived at the receiver. (These are totals; the ids were not compared one by one.)
-There were no errors and no unanswered requests.
+**Nothing was lost, and this time every id was compared.** 65,028 webhooks were accepted; the same 65,028 ids are in Postgres, delivered, and done once by the receiver
+([reconcile.json](loadtest/results/reconcile.json)). There were no errors and no unanswered requests.
 
-**The speed limits were missed, so the benchmark as a whole failed.** The limits: p95 under 500 ms and at most 1 % refused at 50 and 100 webhooks per second, p95 under 2 s under overload.
-The machine is a shared virtual one (18 vCPU, AMD EPYC 2.0 GHz) that was busy with other work: before the test, some process was waiting for a CPU 57 % of the time. How
-much of the latency comes from that was not measured. The honest summary: on this machine and budget Surge keeps up with 50 webhooks per second without refusing any, starts to refuse at 100, and takes
-about 90 per second at most.
+**The speed limits were missed, so the benchmark as a whole failed.** The limits: p95 under 500 ms and at most 1 % refused at 100, 200 and 400 per second, p95 under 2 s under overload. Nothing was refused at 100 to 400 per second,
+but the slowest 5 % waited longer than allowed. **The goal of 1,000 accepted per second was not reached.**
+
+How much depends on the neighbours on this machine shows [the run before](loadtest/earlier-run.md), 40 minutes earlier with the same application code: p95 at 100 per second was 251 ms instead of 727 ms, and under overload it accepted 523 per second instead of 379. There, two of the four limits were missed.
 
 * Refusals are `503` with `Retry-After`, on purpose, with nothing stored. They are still 5xx answers for the sender, therefore they have their own column.
-* *overload300*: 300 per second are more than this budget can take. What was accepted waited up to half a minute in the queue.
-* *backpressure*: the workers are stopped, the queue grows to its limit (2,000, here 2,070 because of requests already on their way) and the API refuses everything after that. After the workers started again, the
-  queue was empty in 45.2 s.
+* *not sent by k6*: k6 holds at most 600 open requests. When answers are slow, it cannot send everything, so the real offer was lower than the column says.
+* *backpressure*: the workers are stopped, the queue grows to its limit (2,000) and the API refuses everything after that. After the workers were started again, 2,067 waiting deliveries were
+  done in 5.1 s, about 400 per second. Before that, 9 s went by until the first worker was running.
+* The machine is a shared virtual one (18 vCPU, AMD EPYC 2.0 GHz), busy with other work: before the test, some process was waiting for a CPU 37 to 47 % of the time.
 
-An earlier version, before it was a gateway, accepted 168 per second under the same overload. It is not the same work: that version called a built-in mock, this one signs and sends a real HTTP request and
-writes a history row for every try.
+### Before and after
+
+`loadtest/compare.sh ccd4a1e 6be3880` runs the previous version, this one, and this one with PgBouncer in turn, on the same budget, with 1,000 per second offered. Three rounds ([raw output](loadtest/before-after.txt)):
+
+| version | accepted/s (three rounds) | median | answer p50 | answer p95 | Postgres CPU per webhook |
+|---|---:|---:|---:|---:|---:|
+| before (`ccd4a1e`) | 78, 61, 95 | 78 | 1,469 ms | 3,588 ms | 12.5 ms |
+| **now** (`6be3880`) | 618, 459, 598 | 598 | 579 ms | 1,516 ms | 1.7 ms |
+| now, with PgBouncer | 429, 625, 547 | 547 | 662 ms | 1,714 ms | 1.6 ms |
+
+In all nine runs some process on the machine was waiting for a CPU 54 to 67 % of the time. No request failed.
+
+What was slow, in the order in which it was found:
+
+1. **Waiting for the disk.** 331 of about 416 samples of active Postgres connections were waiting for `WALWrite`. The disk manages about 226 synchronous writes per second, and one webhook needed four or five commits. Now many webhooks share one commit ([ADR 12](docs/adr/0012-group-commit.md)).
+2. **The HTTP client** took 70 % of the CPU time of a worker. Replaced ([ADR 14](docs/adr/0014-aiohttp.md)).
+3. **The web framework** took more than half of the CPU time of the API. `POST /webhooks/…` is now answered in front of it.
+4. **Outside the code:** nginx ran out of file descriptors at 1,000 per second.
+
+What limits it now: Postgres needs about 1.7 ms of CPU per webhook for the inserts and their indexes. With 2 CPUs that is a little over 1,000 per second at best, on a machine that has nothing else to do.
+PgBouncer did not make it faster, because the number of connections (29) is not the limit ([ADR 13](docs/adr/0013-pgbouncer.md)).
 
 ## Licence
 

@@ -1,8 +1,16 @@
 {
- "accepted_by_api": 26045,
- "delivered_in_postgres": 26045,
- "not_delivered_in_postgres": 0,
- "different_webhooks_at_receiver": 26045,
+ "promised": 65028,
+ "stored": 65028,
+ "delivered": 65028,
+ "done_by_receiver": 65028,
  "repeated_at_receiver": 0,
+ "promised_twice": 0,
+ "promised_but_not_stored": 0,
+ "stored_but_refused": 0,
+ "stored_twice": 0,
+ "stored_but_not_delivered": 0,
+ "delivered_but_not_done": 0,
+ "done_but_not_delivered": 0,
+ "done_twice": 0,
  "ok": true
 }

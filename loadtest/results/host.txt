@@ -1,8 +1,8 @@
-code: 5a252e0
+code: 0f9faf8
 18
 Model name:                              AMD EPYC Processor (with IBPB)
 BIOS Model name:                         pc-i440fx-9.0  CPU @ 2.0GHz
-cpu pressure at start: some avg10=57.40 avg60=59.02 avg300=55.13 total=5772812074
+cpu pressure at start: some avg10=46.61 avg60=36.97 avg300=42.88 total=12475451603
 /surgebench-api-1 NanoCpus=1000000000
 /surgebench-api-2 NanoCpus=1000000000
 /surgebench-lb-1 NanoCpus=1000000000
