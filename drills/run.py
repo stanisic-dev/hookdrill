@@ -450,6 +450,9 @@ def llm_down(d: Drill) -> None:
     compose("up", "-d", "--no-deps", "--wait", "worker", env={"DRILL_LLM_FAIL_RATE": "1"})
     d.say("the model fails on 100 % of the calls")
     d.sender.stream(d.make_ids(150), 30)
+    # The containers run, but on a busy machine Python in them can need many seconds until the first attempt.
+    late = until("a first failed call", lambda: any(st == "retrying" for st, _ in d.stored().values()), 60)
+    d.say(f"the first failed call was seen {late:.0f} s after the last webhook")
     time.sleep(3)
     states = Counter(st for st, _ in d.stored().values())
     d.promises()
