@@ -13,7 +13,7 @@ import httpx
 import pytest
 from redis.asyncio import Redis
 
-from app import deliveries
+from app import deliveries, ingest, signatures
 from app.consumers import TriageConsumer
 from app.llm import MockProvider
 from app.models import Triage
@@ -230,6 +230,63 @@ async def test_backpressure_refuses_before_storing(env: Env):
         codes.append((await env.send(f"e{i}")).status_code)
     assert codes == [202, 202, 503]
     assert len((await env.call("GET", "/events", 200))["items"]) == 2
+
+
+def signed(body: bytes) -> dict[str, str]:
+    ts = int(time.time())
+    return {"x-timestamp": str(ts), "x-signature": signatures.sign_generic(GENERIC_SECRET, ts, body)}
+
+
+async def test_slow_senders_do_not_keep_others_out(env: Env, monkeypatch):
+    """They announce much and send nearly nothing. Neither memory nor places are reserved for them."""
+    await env.setup()
+    monkeypatch.setattr(ingest, "BODY_S", 1.0)
+    stop = asyncio.Event()
+
+    async def trickle():
+        yield b"x"
+        await stop.wait()
+
+    async def slow() -> int:
+        big = {"content-length": str(ingest.MAX_BODY)}
+        return (await env.http.post("/webhooks/shop", content=trickle(), headers=big)).status_code
+
+    waiting = [asyncio.create_task(slow()) for _ in range(env.s.max_inflight + 50)]
+    await asyncio.sleep(0.3)
+    assert not any(t.done() for t in waiting)
+    assert [(await env.send(f"e{i}")).status_code for i in range(5)] == [202] * 5
+    assert set(await asyncio.gather(*waiting)) == {408}
+
+
+async def test_one_odd_webhook_does_not_hurt_its_neighbours(env: Env):
+    await env.setup()
+    odd = [b'{"id": "\\ud800"}', b"[" * 200_000, b'{"id": "ok-1", "type": "\\ud800"}']
+    posts = [env.http.post("/webhooks/shop", content=b, headers=signed(b)) for b in odd]
+    got = await asyncio.gather(*posts, *(env.send(f"e{i}") for i in range(50)))
+    assert [r.status_code for r in got] == [422, 422, 202] + [202] * 50
+
+
+@pytest.mark.parametrize("path", ["%00", "UPPER", "a" * 300, "%ff", "-"])
+async def test_an_impossible_source_name_is_404(env: Env, path: str):
+    assert (await env.http.post(f"/webhooks/{path}", content=b"{}")).status_code == 404
+
+
+async def test_source_lookup_does_not_wait_for_ever(env: Env, monkeypatch):
+    await env.setup()
+    env.app.state.sources.items.clear()
+    monkeypatch.setattr(ingest, "LOOKUP_S", 0.2)
+    async with env.pool.connection() as c, c.transaction():
+        await c.execute("LOCK TABLE sources IN ACCESS EXCLUSIVE MODE")
+        assert (await env.send("e1")).status_code == 503
+    assert (await env.send("e1")).status_code == 202
+
+
+async def test_the_same_new_secret_twice_keeps_the_old_one(env: Env):
+    path = f"/sources/{(await env.setup())['source']['id']}"
+    for _ in range(2):
+        await env.call("PATCH", path, 200, json={"secret": "brand-new-secret"})
+        assert (await env.send(f"new-{_}", secret="brand-new-secret")).status_code == 202  # at once, no waiting
+        assert (await env.send(f"old-{_}")).status_code == 202
 
 
 async def test_secret_rotation(env: Env):

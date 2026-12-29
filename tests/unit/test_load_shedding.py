@@ -32,7 +32,7 @@ def test_url_names_never_become_metric_labels() -> None:
 
 def test_inflight_limit_counts_bytes_too() -> None:
     lim = InflightLimit(10, max_bytes=100)
-    assert lim.try_enter(60)
-    assert not lim.try_enter(60)
-    lim.leave(60)
-    assert lim.try_enter(60)
+    assert lim.reserve(60)
+    assert not lim.reserve(60)
+    lim.release(60)
+    assert lim.reserve(60)

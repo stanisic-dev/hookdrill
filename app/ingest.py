@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -30,10 +31,19 @@ from .errors import problem
 from .telemetry import current_trace_id, log, tracer
 
 MAX_BODY = 1024 * 1024
+BODY_S = 10.0  # a sender has this long for its body; providers need milliseconds
+LOOKUP_S = 5.0  # Postgres has this long to say whether a source exists
+SOURCE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")  # as in app/v1.py; anything else cannot exist
 
 
-async def read_capped(request: Request, limit: int) -> bytes | None:
-    """Read the body but stop as soon as it exceeds `limit` (None = too large)."""
+class Full(Exception):
+    """No room for more webhooks at the moment."""
+
+
+async def read_capped(request: Request, limit: int, inflight: InflightLimit) -> bytes | None:
+    """Read the body but stop as soon as it exceeds `limit` (None = too large). Memory is counted when it arrives, not
+    when it is announced: otherwise 64 idle connections that announce 1 MiB each would stop everybody else. The caller
+    gives the memory back, also when this raises."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
         return None
@@ -42,6 +52,9 @@ async def read_capped(request: Request, limit: int) -> bytes | None:
         buf.extend(chunk)
         if len(buf) > limit:
             return None
+        if not inflight.reserve(len(chunk)):
+            raise Full
+        request.state.reserved += len(chunk)
     return bytes(buf)
 
 
@@ -52,7 +65,8 @@ def busy(retry_after_s: int) -> JSONResponse:
 
 
 class InflightLimit:
-    """Admission control: at most `limit` webhook requests in flight per process, and at most `max_bytes` of bodies.
+    """Admission control: at most `limit` webhooks in work per process, and at most `max_bytes` of bodies in memory.
+    A request whose body has not arrived yet is not in work: nobody else has to wait for a slow sender.
 
     Over the limit the request is refused at once with 503 + Retry-After. A sender that retries
     later is better off than one whose request waits 10 s in a queue and then times out, and the
@@ -64,18 +78,25 @@ class InflightLimit:
         self.limit, self.max_bytes = limit, max_bytes
         self.n = self.bytes = 0
 
-    def try_enter(self, size: int = 0) -> bool:
-        if self.n >= self.limit or self.bytes + size > self.max_bytes:
+    def try_enter(self) -> bool:
+        if self.n >= self.limit:
             return False
         self.n += 1
-        self.bytes += size
         metrics.api_inflight.set(self.n)
         return True
 
-    def leave(self, size: int = 0) -> None:
+    def leave(self) -> None:
         self.n -= 1
-        self.bytes -= size
         metrics.api_inflight.set(self.n)
+
+    def reserve(self, size: int) -> bool:
+        if self.bytes + size > self.max_bytes:
+            return False
+        self.bytes += size
+        return True
+
+    def release(self, size: int) -> None:
+        self.bytes -= size
 
 
 class BacklogCache:
@@ -189,6 +210,10 @@ class SourceCache:
         self.items[name] = (time.monotonic(), src)
         return src
 
+    def forget(self, name: str) -> None:
+        """After a change in this process. Other processes notice it when their copy is too old."""
+        self.items.pop(name, None)
+
 
 class WebhookPath:
     """Answers POST /webhooks/{source} in front of FastAPI. Routing, dependency handling and exception wrappers cost
@@ -218,6 +243,7 @@ def make_router(handle: Callable[[str, Request], Awaitable[Response]]) -> APIRou
             200: {"description": "This event was already received (same id, same source)"},
             401: {"description": "Signature missing, wrong or too old"},
             404: {"description": "Unknown source"},
+            408: {"description": "The body did not arrive within 10 seconds"},
             413: {"description": "Body larger than 1 MiB"},
             422: {"description": "No usable event id"},
             503: {"description": "Not accepted; send the same event again after Retry-After"},
@@ -233,14 +259,16 @@ def make_handler(s: Settings) -> Callable[[str, Request], Awaitable[Response]]:
     limit = InflightLimit(s.max_inflight, s.max_inflight_mb * MAX_BODY)
 
     async def webhook(source: str, request: Request) -> Response:
-        declared = request.headers.get("content-length", "")
-        size = min(int(declared), MAX_BODY) if declared.isdigit() else MAX_BODY
-        if not limit.try_enter(size):
+        if limit.n >= limit.limit:  # refused before its body is read: refusing has to be cheap
             metrics.webhooks.labels("-", "overloaded").inc()
             return busy(1)
+        request.state.reserved = 0
         try:
             with tracer.start_as_current_span("webhook.receive"):
                 return await receive(source, request)
+        except Full:
+            metrics.webhooks.labels("-", "overloaded").inc()
+            return busy(1)
         except (Busy, PoolTimeout, TimeoutError, OperationalError) as e:
             # Postgres is saturated, slow or gone: refuse quickly instead of failing with 500 after a long wait.
             if not isinstance(e, Busy):
@@ -251,19 +279,34 @@ def make_handler(s: Settings) -> Callable[[str, Request], Awaitable[Response]]:
             metrics.webhooks.labels("-", "error").inc()  # our fault, and counted as such in the SLO
             raise
         finally:
-            limit.leave(size)
+            limit.release(request.state.reserved)
 
     async def receive(name: str, request: Request) -> Response:
         t0 = time.perf_counter()
         st = request.app.state
-        src = await st.sources.get(st.pool, name)
+        async with asyncio.timeout(LOOKUP_S):
+            src = await st.sources.get(st.pool, name) if SOURCE_NAME.fullmatch(name) else None
         if src is None:
             metrics.webhooks.labels("-", "unknown_source").inc()  # a name from the URL never becomes a label
             return problem(404, "unknown_source", "no source with this name")
-        body = await read_capped(request, MAX_BODY)
+        try:
+            async with asyncio.timeout(BODY_S):
+                body = await read_capped(request, MAX_BODY, limit)
+        except TimeoutError:
+            metrics.webhooks.labels(name, "too_slow").inc()
+            return problem(408, "too_slow", f"the body did not arrive within {BODY_S:.0f} s", {"Connection": "close"})
         if body is None:
             metrics.webhooks.labels(name, "too_large").inc()
             return problem(413, "too_large", f"the body is larger than {MAX_BODY} bytes")
+        if not limit.try_enter():
+            raise Full
+        try:
+            return await accept(src, name, request, body, t0)
+        finally:
+            limit.leave()
+
+    async def accept(src: Source, name: str, request: Request, body: bytes, t0: float) -> Response:
+        st = request.app.state
         headers = dict(request.headers)
         try:
             seen = signatures.verify(src.kind, src.secrets, headers, body, s.signature_tolerance_s)

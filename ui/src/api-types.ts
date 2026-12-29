@@ -59,7 +59,8 @@ export interface paths {
         head?: never;
         /**
          * Update Source
-         * @description Changes are used by all API replicas within 3 seconds.
+         * @description Changes are used by all API replicas within 3 seconds. After a new secret the old one stays valid, until you
+         *     drop it or set another new one.
          */
         patch: operations["update_source_v1_sources__source_id__patch"];
         trace?: never;
@@ -1032,7 +1033,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "passed" | "failed" | "error";
+            status: "running" | "passed" | "unverified" | "failed" | "error";
             /**
              * Report
              * @description Per scenario: status, why, and how to fix it
@@ -1326,6 +1327,13 @@ export interface operations {
             };
             /** @description Unknown source */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body did not arrive within 10 seconds */
+            408: {
                 headers: {
                     [name: string]: unknown;
                 };

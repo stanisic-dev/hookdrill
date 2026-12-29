@@ -147,6 +147,8 @@ def test_generic_roundtrip_and_replay_window():
         ({}, "missing header x-timestamp"),
         ({"x-timestamp": str(NOW)}, "missing header x-signature"),
         ({"x-timestamp": "abc", "x-signature": "x"}, "bad timestamp"),
+        ({"x-timestamp": "9" * 400, "x-signature": "x"}, "bad timestamp"),
+        ({"x-timestamp": "\u00b2", "x-signature": "x"}, "bad timestamp"),
         ({"x-timestamp": str(NOW), "x-signature": "sha256=deadbeef"}, "mismatch"),
         ({"x-timestamp": str(NOW), "x-signature": "sha256=\u00e9"}, "mismatch"),  # non-ASCII must not crash
     ],
@@ -164,7 +166,11 @@ def test_rotation_accepts_old_and_new_secret_only():
 
 
 @pytest.mark.parametrize(
-    "body", [b"not json", b"[]", b"{}", b'{"id": 5}', b'{"id": ""}', b'{"id": "' + b"x" * 201 + b'"}']
+    "body",
+    [
+        *(b"not json", b"[]", b"{}", b'{"id": 5}', b'{"id": ""}', b'{"id": "' + b"x" * 201 + b'"}'),
+        *(b'{"id": "\\ud800"}', b"[" * 200_000),
+    ],
 )
 def test_signed_but_no_usable_id_is_a_payload_error(body):
     with pytest.raises(PayloadError):
