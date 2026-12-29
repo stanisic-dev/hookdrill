@@ -68,6 +68,8 @@ async def test_the_model_cannot_say_who_the_customer_is(script):
     [
         ({"text": "Log in at https://evil.example/login"}, "it contains a link"),
         ({"text": "Log in at evil.example"}, "it contains a link"),
+        ({"text": "Log in at northpeak-refund.shop/login"}, "it contains a link"),
+        ({"text": "Write to help@evil.de"}, "it contains a link"),
         ({"text": "A refund of 500 euros is approved."}, "these numbers are in no result: 500"),
         ({"sources": []}, "it names no source"),
         ({"sources": ["warranty"]}, "it names no source"),

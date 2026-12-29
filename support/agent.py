@@ -30,7 +30,9 @@ from .orders import get_order
 PROMPT = (kb.HERE / "prompts/agent.txt").read_text().strip()
 MAX_STEPS = 6  # calls of the model per ticket
 MAX_COST_USD = 0.01  # per ticket; an ordinary one costs about a twentieth of it
-LINK = re.compile(r"https?://|www\.|\b[\w-]+\.(?:com|net|org|io|ly|me|ru|example)\b", re.I)
+# Anything that a mail program could turn into a link: every "name.ending", not a list of known endings. A forgotten
+# space after a full stop is refused too; then the model has to write it again. That is cheaper than a phishing link.
+LINK = re.compile(r"://|www\.|[\w-]+\.(?:[^\W\d_]{2,}|xn--[\w-]+)(?![\w-])", re.I)
 
 Search = Callable[[str], Awaitable[list[kb.Hit]]]
 Send = Callable[[str, str], Awaitable[None]]  # ticket id, text

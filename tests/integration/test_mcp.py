@@ -68,7 +68,7 @@ async def test_an_agent_finds_out_why_and_sends_again(env, mcp, running):
     agent = await new_key(env, "read", "replay")
 
     ok, found = await mcp.call(agent, "list_failed_deliveries")
-    assert ok and found["groups"] == [{"destination": "shop-app", "error": "HTTP 401", "count": 1}]
+    assert ok and found["groups"] == [{"destination": "shop-app", "count": 1, "untrusted": {"error": "HTTP 401"}}]
     assert [d["id"] for d in found["deliveries"]] == [id_]
 
     ok, one = await mcp.call(agent, "get_delivery", delivery_id=id_)

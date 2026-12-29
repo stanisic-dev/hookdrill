@@ -89,8 +89,8 @@ def cut(text: str | None) -> str | None:
 
 
 def brief(d: dict[str, Any]) -> dict[str, Any]:
-    keep = ("id", "status", "event_type", "source", "destination", "attempts", "next_attempt_at", "last_status")
-    return {**{k: d[k] for k in keep}, "last_error": cut(d["last_error"]), "created_at": d["created_at"]}
+    keep = ("id", "status", "source", "destination", "attempts", "next_attempt_at", "last_status", "created_at")
+    return {**{k: d[k] for k in keep}, "untrusted": {"event_type": d["event_type"], "last_error": cut(d["last_error"])}}
 
 
 def make_server(app: FastAPI, encryption_key: str, version: str) -> MCPServer[Any]:
@@ -113,8 +113,9 @@ def make_server(app: FastAPI, encryption_key: str, version: str) -> MCPServer[An
             k = (d["destination"], (d["last_error"] or "unknown")[:200])
             groups[k] = groups.get(k, 0) + 1
         return {
+            "about_untrusted": UNTRUSTED,
             "groups": [
-                {"destination": where, "error": e, "count": n}
+                {"destination": where, "count": n, "untrusted": {"error": e}}
                 for (where, e), n in sorted(groups.items(), key=lambda x: -x[1])
             ],
             "deliveries": [brief(d) for d in page["items"]],
@@ -135,10 +136,11 @@ def make_server(app: FastAPI, encryption_key: str, version: str) -> MCPServer[An
         tries = d["history"][-20:]
         foreign: dict[str, Any] = {
             "about": UNTRUSTED,
+            **brief(d)["untrusted"],
             "answers": [
-                {"round": t["round"], "attempt": t["attempt"], "answer": cut(t["response_body"])}
+                {"round": t["round"], "attempt": t["attempt"], "error": t["error"], "answer": cut(t["response_body"])}
                 for t in tries
-                if t["response_body"]
+                if t["response_body"] or t["error"]
             ],
         }
         if include_body:
@@ -148,7 +150,7 @@ def make_server(app: FastAPI, encryption_key: str, version: str) -> MCPServer[An
             where = {k: to[k] for k in ("name", "kind", "url", "timeout_s", "max_attempts")}
         except ToolError:
             where = {"name": d["destination"], "deleted": True}
-        keep = ("round", "attempt", "outcome", "status_code", "error", "started_at", "duration_ms")
+        keep = ("round", "attempt", "outcome", "status_code", "started_at", "duration_ms")
         return {
             **brief(d),
             "round": d["round"],
@@ -178,9 +180,9 @@ def make_server(app: FastAPI, encryption_key: str, version: str) -> MCPServer[An
             twice = " It was already delivered once, so the application gets it a second time."
             return {
                 "sent": False,
-                "what_would_happen": f"Webhook '{d['event_type']}' from '{d['source']}' is sent to "
+                "what_would_happen": f"One webhook from '{d['source']}' is sent to "
                 f"'{d['destination']}' again, in up to several tries." + (twice if d["status"] == "delivered" else ""),
-                "last_error": cut(d["last_error"]),
+                "untrusted": {"about": UNTRUSTED, **brief(d)["untrusted"]},
                 "confirm": confirmation(encryption_key, rest.key, d, int(time.time()) + CONFIRM_S),
                 "next_step": "Ask your user. If they agree, call replay_delivery again with this code.",
             }
