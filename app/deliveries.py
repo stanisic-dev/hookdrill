@@ -302,14 +302,21 @@ async def replay(pool: Pool, where: str, params: dict[str, Any], limit: int) -> 
 
 async def purge(pool: Pool, days: int, limit: int = 5000) -> int:
     """Retention: delete old events whose deliveries are all finished (attempts go with them)."""
-    async with pool.connection() as c:
+    unfinished = "SELECT 1 FROM deliveries d WHERE d.event_id=e.id AND d.status NOT IN ('delivered', 'dead')"
+    async with pool.connection() as c, c.transaction():
         cur = await c.execute(
-            """DELETE FROM events WHERE id IN (
-                   SELECT e.id FROM events e
-                   WHERE e.received_at < now() - make_interval(days => %s) AND NOT EXISTS (
-                       SELECT 1 FROM deliveries d WHERE d.event_id=e.id AND d.status NOT IN ('delivered', 'dead'))
-                   ORDER BY e.received_at LIMIT %s)""",
+            f"""SELECT e.id FROM events e
+                WHERE e.received_at < now() - make_interval(days => %s) AND NOT EXISTS ({unfinished})
+                ORDER BY e.received_at LIMIT %s""",  # noqa: S608
             (days, limit),
+        )
+        ids = [r["id"] for r in await cur.fetchall()]
+        # Somebody may be asking for a replay right now. With the rows locked, a replay came either before this (then
+        # the second look below sees it and keeps the event) or after it (then there is nothing left to replay).
+        await c.execute("SELECT 1 FROM deliveries WHERE event_id = ANY(%s) ORDER BY id FOR UPDATE", (ids,))
+        cur = await c.execute(
+            f"DELETE FROM events e WHERE e.id = ANY(%s) AND NOT EXISTS ({unfinished})",  # noqa: S608
+            (ids,),
         )
         return cur.rowcount
 

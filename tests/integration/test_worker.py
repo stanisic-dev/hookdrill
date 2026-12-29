@@ -33,6 +33,15 @@ async def test_retries_until_success_and_every_try_is_in_the_history(env: Env, r
     assert d["last_error"] is None
 
 
+async def test_an_outcome_that_cannot_be_stored_ends_dead_instead_of_going_round_forever(env: Env, running):
+    await env.setup()
+    did = await env.stored("e1")
+    c = Script(Outcome(True, status_code=200, result={"text": "\x00"}))  # Postgres refuses NUL in JSON
+    running(env.worker(c))
+    d = await env.until(did, "dead")
+    assert len(c.jobs) == 1 and "could not be stored" in d["last_error"] and "may have arrived" in d["last_error"]
+
+
 async def test_attempts_used_up_ends_dead(env: Env, running):
     await env.setup(max_attempts=3)
     did = await env.stored("e1")
@@ -247,6 +256,21 @@ async def test_sixty_events_two_workers_random_failures(env: Env, running):
         await env.until(did, "delivered")
     assert await deliveries.status_counts(env.pool) == {"delivered": 60}
     assert len(a.jobs) + len(b.jobs) == 60 + (10 - len([s for s in a.steps])) + (10 - len(b.steps))
+
+
+async def test_retention_keeps_an_event_that_is_being_replayed(env: Env):
+    """The replay is accepted, but not committed yet, when the clean-up looks for old events."""
+    await env.setup()
+    old = await env.stored("old")
+    await execute(env.pool, "UPDATE deliveries SET status='delivered' WHERE id=%s", [old])
+    await execute(env.pool, "UPDATE events SET received_at=now() - interval '31 days'")
+    async with env.pool.connection() as c, c.transaction():
+        await c.execute("UPDATE deliveries SET status='pending', round=round+1 WHERE id=%s", [old])
+        cleaning = asyncio.create_task(deliveries.purge(env.pool, 30))
+        await asyncio.sleep(0.5)
+        assert not cleaning.done()  # it waits for the replay
+    assert await cleaning == 0
+    assert (await deliveries.status_counts(env.pool)) == {"pending": 1}
 
 
 async def test_retention_deletes_only_old_finished_events(env: Env):
