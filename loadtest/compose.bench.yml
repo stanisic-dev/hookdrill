@@ -1,23 +1,23 @@
 # Fixed CPU budget for the benchmark so numbers are reproducible:
 # nginx load balancer 1 CPU, api 2 replicas x 1 CPU, worker N replicas x 1 CPU, postgres 2 CPU, redis 1 CPU,
-# test receiver 1 CPU (it is part of the measurement, not of Surge).
+# test receiver 1 CPU (it is part of the measurement, not of Surge). million.sh sets a larger budget with the variables.
 services:
   api:
     ports: !reset []
     deploy:
-      replicas: 2
+      replicas: ${APIS:-2}
       resources: { limits: { cpus: "1.0", memory: 512M } }
   worker:
     deploy:
       replicas: ${WORKERS:-2}
       resources: { limits: { cpus: "1.0", memory: 512M } }
   postgres:
-    deploy: { resources: { limits: { cpus: "2.0", memory: 1G } } }
+    deploy: { resources: { limits: { cpus: "${PG_CPUS:-2.0}", memory: "${PG_MEMORY:-1G}" } } }
   redis:
     deploy: { resources: { limits: { cpus: "1.0", memory: 512M } } }
   receiver:
     ports: !reset []
-    deploy: { resources: { limits: { cpus: "1.0", memory: 512M } } }
+    deploy: { resources: { limits: { cpus: "1.0", memory: "${RECEIVER_MEMORY:-512M}" } } } # it remembers every id
   lb:
     image: nginx:1.27-alpine
     volumes: ["./loadtest/nginx.conf:/etc/nginx/nginx.conf:ro"]
