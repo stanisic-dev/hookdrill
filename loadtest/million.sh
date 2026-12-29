@@ -41,8 +41,9 @@ drain() { while [ "$(open_deliveries)" != 0 ]; do sleep 1; [ "$SECONDS" -lt "$1"
 
 one() {  # mode name rate count
   local mode=$1 name=$2 rate=$3 count=$4 out=$W/$2 seconds backlog=10000 before press start code=0
-  # 2 % of the requests are repeated ids on purpose, and a few may be refused: send 4 % more, so that COUNT different ones get in.
-  seconds=$(((count * 104 / 100 + rate - 1) / rate))
+  # 2 % of the requests are repeated ids on purpose, a few may be refused, and on a busy machine k6 cannot send all of them:
+  # send EXTRA % more, so that COUNT different ones get in.
+  seconds=$(((count * (100 + ${EXTRA:-4}) / 100 + rate - 1) / rate))
   [ "$mode" = split ] && backlog=100000000
   rm -rf "$out"; mkdir "$out"; chmod 777 "$out"
   [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -ge $((15 + count / 50000)) ] || { echo "not enough free disk" >&2; exit 2; }
