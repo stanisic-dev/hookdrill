@@ -2,13 +2,17 @@
 # make bus         the same plus the event bus (Redpanda), the relay and two consumers
 # make monitoring  the same plus Grafana :3000, Prometheus :9090, Jaeger :16686
 # make support     the same plus the support example: an agent that prepares replies to tickets, on :9200
+# make connect     connect GitHub, Stripe, ... with your application and test it
 # Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
+name: surge # so the network is always surge_default, whatever this folder is called
+
 x-app-env: &app-env
   SURGE_DATABASE_URL: postgresql://surge:surge@postgres:5432/surge
   SURGE_REDIS_URL: redis://redis:6379/0
   SURGE_ENCRYPTION_KEY: ${SURGE_ENCRYPTION_KEY:?run "make setup" first, it creates .env}
-  # Private hosts that destinations may use: the test receiver, and applications running on your own machine.
-  SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,support,host.docker.internal}
+  # Private hosts that destinations may use: the test receiver, and applications running on your
+  # own machine: directly (host.docker.internal), or as a container with the name my-app in the network surge_default.
+  SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,support,surge-example,my-app,host.docker.internal}
   SURGE_BACKOFF_BASE_S: ${SURGE_BACKOFF_BASE_S:-5}
   SURGE_BACKOFF_CAP_S: ${SURGE_BACKOFF_CAP_S:-3600}
   SURGE_BUS_BROKERS: ${SURGE_BUS_BROKERS:-} # `make bus` writes it into .env

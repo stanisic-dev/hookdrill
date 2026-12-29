@@ -2,11 +2,11 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-.PHONY: help setup up bus demo simulate drill-all down clean monitoring dev lint unit integration support support-test evals evals-report retrieval test audit image openapi ci \
+.PHONY: help setup up bus demo connect example check-receiver simulate drill-all down clean monitoring dev lint unit integration support support-test evals evals-report retrieval test audit image openapi ci \
         ui-install ui ui-dev alerts e2e e2e-down chart terraform k8s-up k8s-down k8s-drills
 
 help:            ## this list
-	@grep -E '^[a-z0-9-]+: .*##|^[a-z0-9-]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
+	@grep -E '^[a-z0-9-]+: .*##|^[a-z0-9-]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 17
 
 setup:           ## create .env with random secrets
 	@./scripts/setup.sh
@@ -16,6 +16,15 @@ up: setup        ## build and start Surge
 
 demo: up         ## start, then send a signed webhook and follow it to the test receiver
 	docker compose exec -T api python -m app.demo
+
+connect:         ## connect a sender with YOUR application and test it: make connect KIND=github URL=http://host.docker.internal:3000/webhooks
+	@KIND="$(KIND)" URL="$(URL)" NAME="$(NAME)" docker compose exec -T -e KIND -e URL -e NAME -e SECRET api python -m app.connect
+
+example:         ## an example application (examples/receiver.py) next to Surge, already connected with a GitHub source
+	@./scripts/example.sh
+
+check-receiver:  ## is YOUR application safe against duplicates, bursts, forgeries? make check-receiver KIND=standard URL=… SECRET=… PROBE=…
+	@SURGE_SIM_SECRET="$$SECRET" docker compose exec -T -e SURGE_SIM_SECRET api surge-sim --kind "$(or $(KIND),standard)" --url "$(URL)" $(if $(PROBE),--probe "$(PROBE)")
 
 simulate: up      ## attack the test receiver with everything that goes wrong in real life
 	docker compose exec -T receiver sh -c 'SURGE_SIM_SECRET=$$RECEIVER_SECRET surge-sim --url http://localhost:9000/hook --kind standard --probe http://localhost:9000/effects --control http://localhost:9000/fail'
