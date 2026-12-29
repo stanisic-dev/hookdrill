@@ -34,6 +34,9 @@ class Caller:
     key_id: str
     scopes: frozenset[str]
 
+    def may(self, scope: Scope) -> bool:
+        return scope in self.scopes or Scope.admin in self.scopes
+
 
 def new_key() -> str:
     return "srg_" + secrets.token_urlsafe(32)
@@ -77,6 +80,21 @@ async def take_token(r: Redis, key: str, rate: float, burst: int) -> tuple[bool,
     return bool(ok), int(left), int(wait)
 
 
+async def find_key(pool: Pool, key: str) -> Caller | None:
+    async with pool.connection() as c:
+        cur = await c.execute(
+            """WITH k AS (SELECT id, scopes, last_used_at FROM api_keys
+                          WHERE key_hash=%s AND revoked_at IS NULL),
+                    u AS (UPDATE api_keys a SET last_used_at=now() FROM k
+                          WHERE a.id=k.id
+                            AND (k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'))
+               SELECT id, scopes FROM k""",
+            (key_hash(key),),
+        )
+        row = await cur.fetchone()
+    return Caller(str(row["id"]), frozenset(row["scopes"])) if row else None
+
+
 bearer = HTTPBearer(auto_error=False, description="API key: `Authorization: Bearer srg_...`")
 
 
@@ -85,23 +103,10 @@ def require(scope: Scope) -> Callable[..., Awaitable[Caller]]:
         request: Request, response: Response, cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
     ) -> Caller:
         st: Any = request.app.state
-        row = None
-        if cred:
-            async with st.pool.connection() as c:
-                cur = await c.execute(
-                    """WITH k AS (SELECT id, scopes, last_used_at FROM api_keys
-                                  WHERE key_hash=%s AND revoked_at IS NULL),
-                            u AS (UPDATE api_keys a SET last_used_at=now() FROM k
-                                  WHERE a.id=k.id
-                                    AND (k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'))
-                       SELECT id, scopes FROM k""",
-                    (key_hash(cred.credentials),),
-                )
-                row = await cur.fetchone()
-        if not row:
+        caller = await find_key(st.pool, cred.credentials) if cred else None
+        if not caller:
             metrics.api_requests.labels("unauthorized").inc()
             raise ApiError(401, "unauthorized", "missing, unknown or revoked API key", {"WWW-Authenticate": "Bearer"})
-        caller = Caller(str(row["id"]), frozenset(row["scopes"]))
 
         s = st.settings
         try:
@@ -127,7 +132,7 @@ def require(scope: Scope) -> Callable[..., Awaitable[Caller]]:
                     },
                 )
 
-        if scope not in caller.scopes and Scope.admin not in caller.scopes:
+        if not caller.may(scope):
             metrics.api_requests.labels("forbidden").inc()
             raise ApiError(403, "forbidden", f"this API key does not have the '{scope}' scope")
         metrics.api_requests.labels("ok").inc()

@@ -20,7 +20,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import deliveries, metrics, queue, signatures
+from . import deliveries, live, metrics, queue, signatures
 from .batcher import Batcher, Busy
 from .config import Settings
 from .consumers import forwardable
@@ -105,8 +105,8 @@ class Store:
     """Webhook -> Postgres -> Redis, both in groups. The caller waits for Postgres only: from that moment the event is
     safe, and the answer does not depend on Redis."""
 
-    def __init__(self, s: Settings, pool: Pool, redis: Redis) -> None:
-        self.s, self.pool, self.redis = s, pool, redis
+    def __init__(self, s: Settings, pool: Pool, redis: Redis, publisher: live.Publisher) -> None:
+        self.s, self.pool, self.redis, self.live = s, pool, redis, publisher
         self.writes = Batcher(self._write, s.store_batch, s.store_parallel, max_weight=8 * MAX_BODY)
         self.messages = Batcher(self._enqueue, 1000)
         self.sending: set[asyncio.Task[None]] = set()
@@ -124,7 +124,18 @@ class Store:
             t = asyncio.create_task(self.messages.submit(ids))
             self.sending.add(t)
             t.add_done_callback(self.sending.discard)
+        self._show(events, stored)
         return stored
+
+    def _show(self, events: Sequence[deliveries.NewEvent], stored: Sequence[deliveries.Stored]) -> None:
+        new = sum(x.created for x in stored)
+        lines = [
+            live.change({"id": d, "event_id": x.event_id, "event_type": ev.type, "destination_id": to}, "queued")
+            | {"source_id": ev.source_id, "round": 1, "attempts": 0}
+            for ev, x in zip(events[: live.MAX_ITEMS], stored, strict=False)
+            for d, to in zip(x.delivery_ids, x.destination_ids, strict=True)
+        ]
+        self.live.add(lines, received=new, duplicate=len(stored) - new)
 
     async def _enqueue(self, groups: Sequence[list[str]]) -> list[None]:
         ids = [d for g in groups for d in g]
@@ -142,6 +153,7 @@ class Store:
         await self.writes.close()
         if self.sending:
             await asyncio.wait(self.sending)
+        await self.live.close()
 
 
 @dataclass(frozen=True)
@@ -235,6 +247,9 @@ def make_handler(s: Settings) -> Callable[[str, Request], Awaitable[Response]]:
                 log.error("store.failed", error=f"{type(e).__name__}: {e}")
             metrics.webhooks.labels("-", "overloaded").inc()
             return busy(2)
+        except Exception:
+            metrics.webhooks.labels("-", "error").inc()  # our fault, and counted as such in the SLO
+            raise
         finally:
             limit.leave(size)
 

@@ -7,6 +7,9 @@ from prometheus_client import Counter, Gauge, Histogram
 LAT_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300)
 
 webhooks = Counter("surge_webhooks_total", "Webhook requests by outcome", ["source", "outcome"])
+# From the start at 0: Prometheus cannot see the step from "no such series" to 1, so the first error would be lost.
+for _outcome in ("error", "overloaded"):
+    webhooks.labels("-", _outcome)
 ingest_seconds = Histogram(
     "surge_ingest_seconds", "Webhook handling time (verify + store + enqueue)", buckets=LAT_BUCKETS
 )
@@ -22,14 +25,22 @@ attempt_seconds = Histogram("surge_attempt_seconds", "Worker time per message", 
 e2e_seconds = Histogram(
     "surge_end_to_end_seconds", "Webhook received -> delivered (first round only)", buckets=LAT_BUCKETS
 )
+first_try_seconds = Histogram(
+    "surge_first_try_seconds",
+    "Webhook received -> first request to the destination starts (what Surge itself is responsible for)",
+    buckets=LAT_BUCKETS,
+)
 retries = Counter("surge_retries_total", "Retries scheduled")
 dlq = Counter("surge_dead_total", "Deliveries given up (dead-letter queue)", ["reason"])
 reclaimed = Counter("surge_reclaimed_total", "Messages taken over from dead workers (XAUTOCLAIM)")
 reconciled = Counter("surge_reconciled_total", "Deliveries enqueued again because their message was missing")
 purged = Counter("surge_purged_total", "Events deleted by retention")
 queue_depth = Gauge("surge_queue_depth", "Work waiting", ["part"])
+redis_up = Gauge("surge_redis_up", "1 when this process reaches Redis. While it is 0, surge_queue_depth stands still")
 inflight = Gauge("surge_inflight", "Deliveries being handled by this worker")
 api_inflight = Gauge("surge_api_inflight", "Webhook requests being handled by this API process")
+live_clients = Gauge("surge_live_clients", "Open live connections (WebSocket) of this API process")
+live_dropped = Counter("surge_live_dropped_total", "Live messages thrown away; deliveries are not affected", ["why"])
 llm_tokens = Counter("surge_llm_tokens_total", "LLM tokens (triage example)", ["direction", "model"])
 llm_cost = Counter("surge_llm_cost_usd_total", "LLM cost in USD (triage example)", ["model"])
 llm_seconds = Histogram("surge_llm_seconds", "LLM call latency (triage example)", ["model"], buckets=LAT_BUCKETS)

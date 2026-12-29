@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .db import Pool
@@ -37,6 +37,7 @@ class Stored:
     event_id: str
     created: bool  # False: this source already sent this event id
     delivery_ids: list[str]
+    destination_ids: list[str] = field(default_factory=list)  # same order
 
 
 async def store_events(pool: Pool, events: Sequence[NewEvent]) -> list[Stored]:
@@ -62,8 +63,10 @@ async def store_events(pool: Pool, events: Sequence[NewEvent]) -> list[Stored]:
                d AS (
                    INSERT INTO deliveries (event_id, destination_id, status)
                    SELECT ev.id, r.destination_id, 'queued' FROM ev JOIN routes r ON r.source_id = ev.source_id
-                   RETURNING id, event_id)
-               SELECT ev.id, ARRAY(SELECT d.id FROM d WHERE d.event_id = ev.id) AS delivery_ids FROM ev""",
+                   RETURNING id, event_id, destination_id)
+               SELECT ev.id, ARRAY(SELECT d.id FROM d WHERE d.event_id = ev.id ORDER BY d.id) AS delivery_ids,
+                      ARRAY(SELECT d.destination_id FROM d WHERE d.event_id = ev.id ORDER BY d.id) AS destination_ids
+               FROM ev""",
             (
                 [n[0] for n in new],
                 [n[1].source_id for n in new],
@@ -74,7 +77,10 @@ async def store_events(pool: Pool, events: Sequence[NewEvent]) -> list[Stored]:
                 [n[1].trace_id for n in new],
             ),
         )
-        created = {str(r["id"]): [str(d) for d in r["delivery_ids"]] for r in await cur.fetchall()}
+        created = {
+            str(r["id"]): ([str(d) for d in r["delivery_ids"]], [str(d) for d in r["destination_ids"]])
+            for r in await cur.fetchall()
+        }
         seen: dict[tuple[str, str], str] = {}
         if repeated := [n[1] for n in new if n[0] not in created]:
             cur = await c.execute(
@@ -84,7 +90,7 @@ async def store_events(pool: Pool, events: Sequence[NewEvent]) -> list[Stored]:
             )
             seen = {(str(r["source_id"]), r["external_id"]): str(r["id"]) for r in await cur.fetchall()}
     answers = {
-        i: Stored(id_, True, created[id_])
+        i: Stored(id_, True, *created[id_])
         if id_ in created
         else Stored(seen[(ev.source_id, ev.external_id)], False, [])
         for id_, ev, i in new
@@ -144,7 +150,8 @@ async def claim_many(pool: Pool, ids: Sequence[str], lease_s: float, worker: str
                opened AS (
                    INSERT INTO delivery_attempts (delivery_id, round, attempt, lease, worker)
                    SELECT id, round, attempts, lease, %(worker)s FROM c)
-               SELECT c.id, c.event_id, c.round, c.attempts, c.lease,
+               SELECT c.id, c.event_id, c.destination_id, c.round, c.attempts, c.lease,
+                      EXTRACT(EPOCH FROM (now() - e.received_at))::float AS age,
                       e.external_id, e.type, e.headers, e.body, e.trace_id, e.received_at, s.name AS source,
                       d.name AS destination, d.kind, d.url, d.secret, d.timeout_s, d.max_attempts, d.archived_at
                FROM fast, c JOIN events e ON e.id=c.event_id JOIN sources s ON s.id=e.source_id
@@ -295,4 +302,14 @@ async def purge(pool: Pool, days: int, limit: int = 5000) -> int:
 async def status_counts(pool: Pool) -> dict[str, int]:
     async with pool.connection() as c:
         cur = await c.execute("SELECT status, count(*) AS n FROM deliveries GROUP BY status")
+        return {str(r["status"]): int(r["n"]) for r in await cur.fetchall()}
+
+
+async def unfinished_counts(pool: Pool) -> dict[str, int]:
+    """Like status_counts, without counting everything that was ever delivered: cheap enough for a live screen."""
+    async with pool.connection() as c:
+        cur = await c.execute(
+            "SELECT status, count(*) AS n FROM deliveries "
+            "WHERE status IN ('pending', 'queued', 'delivering', 'retrying', 'dead') GROUP BY status"
+        )
         return {str(r["status"]): int(r["n"]) for r in await cur.fetchall()}

@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from psycopg.errors import UniqueViolation
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from . import auth, deliveries, egress, queue
+from . import auth, deliveries, egress, live, queue
 from .auth import Scope, require
 from .errors import ApiError, Problem
 from .signatures import SourceKind, standard_key
@@ -565,6 +565,7 @@ async def replay_one(delivery_id: UUID, request: Request) -> DeliverySummary:
 class Stats(BaseModel):
     deliveries: dict[str, int]
     queue: dict[str, int]
+    workers: list[dict[str, Any]] = Field(description="Name, state (alive or lost), deliveries in progress")
 
 
 @router.get("/stats", tags=["stats"], dependencies=[Read])
@@ -574,6 +575,7 @@ async def stats(request: Request) -> Stats:
     return Stats(
         deliveries=await deliveries.status_counts(st.pool),
         queue=await queue.backlog(st.redis, s.stream, s.group, s.retry_zset),
+        workers=await live.workers(st.redis, s),
     )
 
 

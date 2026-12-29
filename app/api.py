@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import pathlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,7 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import auth, db, errors, ingest, queue, simulations, v1
+from . import auth, db, errors, ingest, lab, live, queue, simulations, ui, v1
 from .config import Settings, get_settings
 from .crypto import SecretBox
 from .egress import Allow
@@ -30,7 +31,8 @@ def init_state(app: FastAPI, s: Settings, pool: db.Pool, redis: Redis) -> None:
     box = SecretBox(s.encryption_key)
     app.state.settings, app.state.pool, app.state.redis, app.state.box = s, pool, redis, box
     app.state.backlog, app.state.sources = ingest.BacklogCache(), ingest.SourceCache(box)
-    app.state.allow, app.state.store = Allow(s.egress_allow), ingest.Store(s, pool, redis)
+    app.state.allow, app.state.store = Allow(s.egress_allow), ingest.Store(s, pool, redis, live.Publisher(redis, s))
+    app.state.hub = live.Hub(s, pool, redis)
     app.state.simulations = set()
 
 
@@ -50,7 +52,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await queue.ensure_group(redis, s.stream, s.group)
         except (RedisError, OSError) as e:  # not needed for receiving; the workers create the group as well
             log.warning("redis.unavailable", error=str(e))
+        app.state.hub.start()
         yield
+        await app.state.hub.stop()
         for t in app.state.simulations:
             t.cancel()
         await asyncio.gather(*app.state.simulations, return_exceptions=True)
@@ -65,6 +69,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ingest.make_router(webhook))
     app.include_router(v1.router)
     app.include_router(simulations.router)
+    app.include_router(lab.router)
+    app.include_router(live.router)
+    app.state.webhook = webhook  # test webhooks and the lab go through the same door as everybody else
 
     @app.get("/healthz", tags=["health"], summary="The process is alive")
     async def healthz() -> dict[str, str]:
@@ -92,4 +99,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def prom() -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
+    if pathlib.Path(s.ui_dir, "index.html").is_file():
+        app.mount("/", ui.Screen(s.ui_dir), name="ui")
     return app

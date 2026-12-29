@@ -65,6 +65,20 @@ class Settings(BaseSettings):
     mock_latency_ms: int = 40
     mock_fail_rate: float = 0.0
 
+    # Live view (app/live.py): messages kept for clients that reconnect, and limits per client and per process.
+    live: bool = True
+    live_history: int = 2000
+    live_resume_limit: int = 500
+    live_client_queue: int = 100
+    live_max_clients: int = 200
+    live_prefix: str = ""
+
+    # Practice faults from the screen (app/lab.py). Off by default: one of them kills a worker.
+    lab: bool = False
+    lab_receiver: str = "http://receiver:9000"
+    lab_receiver_secret: str = ""
+    ui_dir: str = "ui/dist"
+
     worker_metrics_port: int = 9100
     log_level: str = "INFO"
     service_name: str = "surge"

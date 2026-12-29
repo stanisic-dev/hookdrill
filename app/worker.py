@@ -25,12 +25,13 @@ import socket
 import time
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from prometheus_client import start_http_server
 from redis.asyncio import Redis
 
-from . import db, deliveries, metrics, queue
+from . import db, deliveries, live, metrics, queue
 from .batcher import Batcher
 from .config import Settings, get_settings
 from .consumers import Consumer, HttpConsumer, Outcome, TriageConsumer
@@ -49,6 +50,8 @@ class Worker:
         self.name = name or f"{socket.gethostname()}-{os.getpid()}"
         self.tasks: set[asyncio.Task[None]] = set()
         self.stop = asyncio.Event()
+        self.live = live.Publisher(redis, s)
+        self.done = 0
         # Two statements at once: while one waits for the disk, the next one can already be filled and sent.
         self.claims = Batcher(self._claim, s.worker_concurrency, parallel=2)
         self.results = Batcher(self._settle, s.worker_concurrency, parallel=2)
@@ -57,6 +60,7 @@ class Worker:
     # ---------------------------------------------------------------- grouped writes
     async def _claim(self, ids: Sequence[str]) -> list[dict[str, Any] | None]:
         jobs = await deliveries.claim_many(self.pool, ids, self.s.lease_s, self.name)
+        self.live.add([live.change(j, "delivering") for j in list(jobs.values())[: live.MAX_ITEMS]], started=len(jobs))
         # pop: when the same id is twice in one group, only the first message gets the job.
         return [jobs.pop(i, None) for i in ids]
 
@@ -91,6 +95,7 @@ class Worker:
                         attributes={"delivery.id": delivery_id, "delivery.attempt": job["attempts"]},
                     ):
                         outcome = await self._deliver(job)
+                    self.done += 1
                 finally:
                     metrics.inflight.dec()
                 ack = True
@@ -122,6 +127,8 @@ class Worker:
         s, did, lease, n = self.s, str(job["id"]), str(job["lease"]), int(job["attempts"])
         t0 = time.perf_counter()
         history = "failed"
+        if job["round"] == 1 and n == 1:
+            metrics.first_try_seconds.observe(job["age"])
         if job["archived_at"]:
             out, history = Outcome(False, "the destination was deleted", retry=False), "skipped"
         elif n > job["max_attempts"]:
@@ -138,6 +145,7 @@ class Worker:
             "response_body": out.response_body,
             "duration_ms": int((time.perf_counter() - t0) * 1000),
         }
+        shown = {"last_status": out.status_code, "last_error": out.error}
         ctx = {"delivery_id": did, "destination": job["destination"], "attempt": n}
 
         if out.ok:
@@ -146,6 +154,7 @@ class Worker:
             )
             if age is None:
                 return "late"
+            self.live.add([live.change(job, "delivered", **shown)], delivered=1)
             if job["round"] == 1:
                 metrics.e2e_seconds.observe(age)
             log.debug("delivery.delivered", **ctx, status=out.status_code)
@@ -157,6 +166,8 @@ class Worker:
             retry = deliveries.Settlement(did, lease, "retrying", history, retry_in_s=delay, **took)
             if await self.results.submit(retry) is None:
                 return "late"
+            due = datetime.now(UTC) + timedelta(seconds=delay)
+            self.live.add([live.change(job, "retrying", next_attempt_at=due.isoformat(), **shown)], failed=1)
             await queue.schedule_retry(self.r, s.retry_zset, did, delay)
             metrics.retries.inc()
             log.info("delivery.retry", **ctx, delay_s=round(delay, 2), error=out.error)
@@ -164,6 +175,7 @@ class Worker:
 
         if await self.results.submit(deliveries.Settlement(did, lease, "dead", history, **took)) is None:
             return "late"
+        self.live.add([live.change(job, "dead", **shown)], failed=1, dead=1)
         # status='dead' in Postgres IS the dead-letter queue; the stream is a notification for operators.
         await queue.dead_letter(self.r, s.dlq_stream, did, out.error or "", n)
         metrics.dlq.labels("exhausted" if out.retry else "permanent").inc()
@@ -225,16 +237,17 @@ class Worker:
             metrics.purged.inc(await deliveries.purge(self.pool, self.s.retention_days))
 
     async def gauges_once(self) -> None:
-        b = await queue.backlog(self.r, self.s.stream, self.s.group, self.s.retry_zset)
-        for part in ("lag", "pending", "retry"):
-            metrics.queue_depth.labels(part).set(b[part])
+        await queue.measure(self.r, self.s)
+        await live.worker_alive(
+            self.r, self.s, self.name, busy=len(self.tasks), limit=self.s.worker_concurrency, done=self.done
+        )
 
     async def _every(self, seconds: float, fn: Any) -> None:
         while not self.stop.is_set():
             try:
                 await fn()
             except Exception as e:  # noqa: BLE001
-                log.error("loop.error", loop=fn.__name__, error=str(e))
+                log.error("loop.error", loop=getattr(fn, "__name__", "?"), error=str(e))
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.stop.wait(), timeout=seconds)
 
@@ -255,6 +268,10 @@ class Worker:
             asyncio.create_task(self._every(60, trim)),
             asyncio.create_task(self._every(600, self.purge_once)),
         ]
+        if self.s.lab:
+            from . import lab  # only here: it brings the whole REST API with it
+
+            loops.append(asyncio.create_task(self._every(0.5, lambda: lab.maybe_crash(self.r, self.s, self.tasks))))
         log.info("worker.start", name=self.name, concurrency=self.s.worker_concurrency)
         while not self.stop.is_set():
             try:
@@ -271,6 +288,9 @@ class Worker:
             await asyncio.wait(self.tasks, timeout=self.s.lease_s)
         for t in loops:
             t.cancel()
+        await self.live.close()
+        with contextlib.suppress(Exception):
+            await live.worker_gone(self.r, self.s, self.name)
         log.info("worker.stop", name=self.name)
 
 

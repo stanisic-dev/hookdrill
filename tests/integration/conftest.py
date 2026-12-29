@@ -58,6 +58,7 @@ def settings(urls: tuple[str, str]) -> Settings:
         stream=f"t:{ns}:work",
         group=f"t:{ns}:g",
         dlq_stream=f"t:{ns}:dlq",
+        live_prefix=f"t:{ns}:",
         retry_zset=f"t:{ns}:retry",
         rate_limit_per_s=1000,
         rate_limit_burst=1000,

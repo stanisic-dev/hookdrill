@@ -8,6 +8,8 @@ It checks the signature, ignores repeated webhook-ids and remembers what it got.
     POST /fail?only=poison  answer 500 to every request whose body contains this text
     POST /fail?delay=12     do the work, but answer 12 seconds later
     POST /fail?drop=2       do the work, then cut the connection instead of answering, for the next 2 requests
+    POST /fail?only=x&status=410   the same with another status
+    POST /fail?rate=1&seconds=15   every fault can end by itself
     POST /fail              back to normal
 
 /hook is written directly on ASGI (the interface below FastAPI), so that in a load test this tool uses little CPU and
@@ -42,6 +44,7 @@ class TestReceiver:
         self.latest: dict[str, int] = {}  # newest version of each object
         self.received: deque[dict[str, Any]] = deque(maxlen=1000)
         self.fail_next, self.rate, self.delay, self.drop, self.only = 0, 0.0, 0.0, 0, ""
+        self.status, self.until = 500, 0.0  # until: when the fault ends by itself, 0 = never
         self.api = self._api()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -74,9 +77,11 @@ class TestReceiver:
             return 401, {"error": str(e)}, False
         except PayloadError as e:
             return 422, {"error": str(e)}, False
+        if self.until and time.time() > self.until:
+            self.heal()
         if self.fail_next > 0 or random.random() < self.rate or (self.only and self.only.encode() in body):
             self.fail_next = max(0, self.fail_next - 1)
-            return 500, {"error": "failing on purpose"}, False
+            return self.status, {"error": "failing on purpose"}, False
         self.calls[msg_id] = self.calls.get(msg_id, 0) + 1
         repeated = msg_id in self.effects
         if not repeated:
@@ -86,6 +91,10 @@ class TestReceiver:
         # The work is done, the sender does not know it yet. If it gives up now, it has to send again.
         await asyncio.sleep(self.delay)
         return 200, {"ok": True, "duplicate": True} if repeated else {"ok": True}, drop
+
+    def heal(self) -> None:
+        self.fail_next, self.rate, self.delay, self.drop, self.only = 0, 0.0, 0.0, 0, ""
+        self.status, self.until = 500, 0.0
 
     def work(self, msg_id: str, headers: dict[str, str], body: bytes) -> None:
         self.effects[msg_id] = self.effects.get(msg_id, 0) + 1
@@ -120,15 +129,23 @@ class TestReceiver:
 
         @app.post("/fail")
         async def fail(
-            times: int = 0, rate: float = 0.0, delay: float = 0.0, drop: int = 0, only: str = ""
+            times: int = 0,
+            rate: float = 0.0,
+            delay: float = 0.0,
+            drop: int = 0,
+            only: str = "",
+            status: int = 500,
+            seconds: float = 0.0,
         ) -> dict[str, float | str]:
             self.fail_next, self.rate, self.delay, self.drop, self.only = times, rate, delay, drop, only
+            self.status, self.until = status, time.time() + seconds if seconds else 0.0
             return {
                 "failing_next": times,
                 "failing_rate": rate,
                 "answer_delay_s": delay,
                 "drop_next": drop,
                 "failing_only": only,
+                "ends_after_s": seconds,
             }
 
         return app

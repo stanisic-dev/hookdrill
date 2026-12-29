@@ -10,7 +10,10 @@ from typing import Any
 from redis.asyncio import Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
-from redis.exceptions import ResponseError
+from redis.exceptions import RedisError, ResponseError
+
+from . import metrics
+from .config import Settings
 
 # Atomically move due retries back to the work stream (no window where a delivery is in neither).
 MOVE_DUE_LUA = """
@@ -43,6 +46,18 @@ async def enqueue(r: Redis, stream: str, delivery_ids: list[str]) -> None:
         for d in delivery_ids:
             p.xadd(stream, {"delivery_id": d})
         await p.execute()
+
+
+async def measure(r: Redis, s: Settings) -> None:
+    """Queue depth for Prometheus. API and workers both do this: the number is needed most when no worker is left."""
+    try:
+        b = await backlog(r, s.stream, s.group, s.retry_zset)
+    except (RedisError, OSError):
+        metrics.redis_up.set(0)
+        raise
+    metrics.redis_up.set(1)
+    for part in ("lag", "pending", "retry"):
+        metrics.queue_depth.labels(part).set(b[part])
 
 
 async def backlog(r: Redis, stream: str, group: str, retry_zset: str) -> dict[str, int]:
