@@ -98,7 +98,7 @@ jobs:
 
   # A real browser against the running product with two API replicas; one of them is killed on the way.
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright has no browsers for 26.04 yet
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -150,4 +150,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/tools.sh helm kubectl kind
-      - run: python3 drills/k8s.py smoke
+      - run: DRILL_KEEP=1 python3 drills/k8s.py smoke
+      - if: failure()
+        run: |
+          export KUBECONFIG=.kube/hookdrill.yaml PATH="$PWD/.tools:$PATH"
+          kubectl get pods -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40
