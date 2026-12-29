@@ -1,18 +1,19 @@
 # make up          Surge on http://localhost:8000 (screen: /, API docs: /docs), test receiver on :9000
 # make bus         the same plus the event bus (Redpanda), the relay and two consumers
 # make monitoring  the same plus Grafana :3000, Prometheus :9090, Jaeger :16686
+# make support     the same plus the support example: an agent that prepares replies to tickets, on :9200
 # Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
 x-app-env: &app-env
   SURGE_DATABASE_URL: postgresql://surge:surge@postgres:5432/surge
   SURGE_REDIS_URL: redis://redis:6379/0
   SURGE_ENCRYPTION_KEY: ${SURGE_ENCRYPTION_KEY:?run "make setup" first, it creates .env}
   # Private hosts that destinations may use: the test receiver, and applications running on your own machine.
-  SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,host.docker.internal}
+  SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,support,host.docker.internal}
   SURGE_BACKOFF_BASE_S: ${SURGE_BACKOFF_BASE_S:-5}
   SURGE_BACKOFF_CAP_S: ${SURGE_BACKOFF_CAP_S:-3600}
   SURGE_BUS_BROKERS: ${SURGE_BUS_BROKERS:-} # `make bus` writes it into .env
   SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
-  SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-4-5}
+  SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-5-5}
   SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
   # "Break something" on the Live page: faults for the test receiver, and one that kills a worker. Set to false
   # as soon as real webhooks go through this installation.
@@ -120,6 +121,34 @@ services:
     restart: unless-stopped
     depends_on: { api: { condition: service_healthy } }
 
+  # The support example (support/): gets tickets from Surge, prepares replies, waits for a person.
+  support-db: # has its own database: it is another application, not a part of Surge
+    profiles: [support]
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: support, POSTGRES_PASSWORD: support, POSTGRES_DB: support }
+    volumes: ["supportdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U support -h 127.0.0.1"], interval: 2s, timeout: 3s, retries: 30 }
+
+  support:
+    profiles: [support]
+    build: { context: ., target: support }
+    image: surge-support:local
+    environment:
+      SUPPORT_DATABASE_URL: postgresql://support:support@support-db:5432/support
+      SUPPORT_API_KEY: ${SUPPORT_API_KEY:-} # `make support` writes a random one into .env
+      RECEIVER_SECRET: ${RECEIVER_SECRET:-}
+      SURGE_BOOTSTRAP_API_KEY: ${SURGE_BOOTSTRAP_API_KEY:-} # only read by support/demo.py
+      SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
+      SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-5-5}
+      SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
+    ports: ["127.0.0.1:${SUPPORT_PORT:-9200}:9200"]
+    restart: unless-stopped
+    depends_on: { support-db: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:9200/healthz')"]
+      interval: 3s
+      retries: 40
+
   prometheus:
     profiles: [monitoring]
     image: prom/prometheus:v2.54.1
@@ -145,3 +174,4 @@ volumes:
   pgdata:
   busdata:
   redisdata:
+  supportdata:

@@ -6,6 +6,21 @@ RUN npm ci --no-audit --no-fund
 COPY ui ./
 RUN npm run build
 
+# The support example (make support). Built only when asked for: the gateway needs neither LangGraph nor an embedding model.
+FROM python:3.12-slim AS support
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 FASTEMBED_CACHE_PATH=/models
+WORKDIR /srv
+COPY requirements-support.lock ./
+RUN pip install --require-hashes -r requirements-support.lock
+# The embedding model (about 220 MB) becomes part of the image, so the container starts without the internet.
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+COPY app ./app
+COPY support ./support
+RUN useradd --system --uid 10001 surge
+USER surge
+EXPOSE 9200
+CMD ["python", "-m", "support.service"]
+
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv

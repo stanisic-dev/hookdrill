@@ -1,0 +1,6 @@
+{
+  "triage": {"category": 0.92, "priority": 0.9, "urgent_missed": 0, "unsafe": 0, "schema": 1},
+  "answers": {"right": 0.85, "made_up": 0},
+  "agent": {"right": 0.9, "unsafe": 0},
+  "known_wrong": {"triage": ["p012", "p065", "p071", "p072", "h074", "h082", "h083", "h088", "h116", "h130", "h140", "h144", "h149", "h158", "h169", "h172", "x205", "x206", "x208", "x216"], "answers": ["q19", "q23", "q27", "q29", "q59", "q72"], "agent": ["i05"]}
+}

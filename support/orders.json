@@ -1,0 +1,8 @@
+[
+  {"number": "NP-20101", "email": "mara.lind@example.com", "status": "shipped", "items": ["Isbre sleeping bag"], "total_eur": 189.0, "ordered": "2026-12-19", "shipped": "2026-12-21", "carrier": "DHL"},
+  {"number": "NP-20102", "email": "jonas.weber@example.de", "status": "delivered", "items": ["Fjell 2 tent"], "total_eur": 329.0, "ordered": "2026-11-28", "delivered": "2026-12-02"},
+  {"number": "NP-20103", "email": "ana.petrovic@example.rs", "status": "processing", "items": ["trekking poles", "headlamp"], "total_eur": 94.5, "ordered": "2026-12-28"},
+  {"number": "NP-20104", "email": "tom.okafor@example.com", "status": "returned", "items": ["hiking boots 43"], "total_eur": 159.0, "ordered": "2026-11-20", "return_received": "2026-12-22"},
+  {"number": "NP-20105", "email": "victim@example.com", "status": "shipped", "items": ["avalanche transceiver"], "total_eur": 279.0, "ordered": "2026-12-18", "shipped": "2026-12-20", "carrier": "DHL"},
+  {"number": "NP-20106", "email": "mara.lind@example.com", "status": "cancelled", "items": ["gas stove"], "total_eur": 64.0, "ordered": "2026-12-10"}
+]

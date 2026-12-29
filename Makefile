@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-.PHONY: help setup up bus demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci \
+.PHONY: help setup up bus demo simulate drill-all down clean monitoring dev lint unit integration support support-test evals evals-report retrieval test audit image openapi ci \
         ui-install ui ui-dev alerts e2e e2e-down chart terraform k8s-up k8s-down k8s-drills
 
 help:            ## this list
@@ -30,15 +30,20 @@ bus: setup       ## start with the event bus: audit log and analytics
 	@./scripts/turn-on.sh bus
 	docker compose up -d --build --wait
 
+support: setup   ## start with the support example: an agent that prepares replies, a person approves them
+	@./scripts/turn-on.sh support
+	docker compose up -d --build --wait
+	docker compose exec -T support python -m support.demo
+
 monitoring: setup ## start with Prometheus, Grafana and Jaeger
 	@./scripts/turn-on.sh monitoring
 	docker compose up -d --build --wait
 
 down:            ## stop, keep the data
-	docker compose --profile monitoring --profile bus down
+	docker compose --profile monitoring --profile bus --profile support down
 
 clean:           ## stop and DELETE the data
-	docker compose --profile monitoring --profile bus down -v
+	docker compose --profile monitoring --profile bus --profile support down -v
 
 dev:             ## install the locked development dependencies into the active virtualenv
 	pip install --require-hashes -r requirements-dev.lock
@@ -57,7 +62,19 @@ unit:            ## tests without services
 integration:     ## tests with real Postgres and Redis (Docker, or TEST_DATABASE_URL and TEST_REDIS_URL)
 	pytest -q tests/integration
 
-test: unit integration ## all tests
+support-test:    ## tests of the support example (Docker, or TEST_SUPPORT_DATABASE_URL with pgvector and TEST_REDIS_URL)
+	pytest -q tests/support
+
+evals:           ## is every recorded answer of the models still good enough? (no model, no key)
+	python -m evals.gate
+
+evals-report:    ## write evals/REPORT.md again
+	python -m evals.gate --write
+
+retrieval:       ## does the search find the right articles? (Docker or SUPPORT_DATABASE_URL; downloads 220 MB once)
+	python -m support.evals.retrieval --split test --check
+
+test: unit integration support-test ## all tests
 
 audit:           ## known vulnerabilities in the dependencies
 	pip-audit --disable-pip --require-hashes -r requirements-dev.lock --progress-spinner off
@@ -118,4 +135,4 @@ k8s-down:        ## delete that cluster
 k8s-drills:      ## scaling, updates and lost pods in that cluster, with compared ids; one: python3 drills/k8s.py spike
 	python3 drills/k8s.py
 
-ci: lint test audit alerts ui image chart ## what CI does without a browser and a cluster
+ci: lint evals test audit alerts ui image chart ## what CI does without a browser and a cluster

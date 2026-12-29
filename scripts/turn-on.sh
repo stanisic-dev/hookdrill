@@ -1,12 +1,13 @@
 #!/bin/sh
-# turn-on.sh bus | monitoring: writes the setting into .env, so that every later `docker compose` command has it too.
+# turn-on.sh bus | monitoring | support: writes the setting into .env, so that every later `docker compose` command has it too.
 # As a variable for one command only, the next `docker compose up -d worker` would quietly turn it off again.
 set -eu
 cd "$(dirname "$0")/.."
 case "$1" in
 bus) line='SURGE_BUS_BROKERS=redpanda:9092' ;;
 monitoring) line='OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318' ;;
-*) echo "bus or monitoring" >&2; exit 2 ;;
+support) line="SUPPORT_API_KEY=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_')" ;;
+*) echo "bus, monitoring or support" >&2; exit 2 ;;
 esac
 grep -q "^${line%%=*}=." .env || echo "$line" >> .env
 profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' .env)

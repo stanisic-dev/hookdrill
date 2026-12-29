@@ -26,3 +26,8 @@ One page per decision: the problem, what was chosen, what was rejected, what it 
 * [0022](0022-kubernetes.md) A Helm chart for Kubernetes; Docker Compose stays the default
 * [0023](0023-scaling.md) Workers scale by what is waiting, and the database sets the limit
 * [0024](0024-terraform.md) Terraform for a small GKE cluster, checked but never applied
+* [0025](0025-evals.md) AI is tested with recorded answers, and CI grades them
+* [0026](0026-retrieval.md) Articles are found by meaning, with pgvector in Postgres
+* [0027](0027-answer-cache.md) Only the exact same question is answered from the cache
+* [0028](0028-langgraph.md) The agent is a LangGraph graph, because a person has to approve in the middle
+* [0029](0029-mcp.md) An MCP server for looking at failures and replaying them

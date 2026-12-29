@@ -1,0 +1,92 @@
+{"id": "q01", "split": "dev", "trait": "same", "question": "How long can I return something?", "articles": ["return-period"], "facts": ["30 days"]}
+{"id": "q02", "split": "test", "trait": "same", "question": "What does delivery to Germany cost?", "articles": ["delivery-cost"], "facts": ["4.90"]}
+{"id": "q03", "split": "test", "trait": "same", "question": "Which payment methods do you accept?", "articles": ["payment-methods"], "facts": ["paypal"]}
+{"id": "q04", "split": "test", "trait": "same", "question": "How do I delete my account?", "articles": ["account-delete"], "facts": ["14 days"]}
+{"id": "q05", "split": "dev", "trait": "same", "question": "What are the opening hours of the shop in Graz?", "articles": ["shop-graz"], "facts": ["18:30"]}
+{"id": "q06", "split": "test", "trait": "same", "question": "Do you offer discounts for students?", "articles": ["discount-student"], "facts": ["ten percent", "10 percent", "10%", "10 %"]}
+{"id": "q07", "split": "dev", "trait": "same", "question": "How do I wash a waterproof jacket?", "articles": ["jacket-wash"], "facts": ["30 degrees", "30°", "30 °"]}
+{"id": "q08", "split": "dev", "trait": "same", "question": "Can I cancel my order?", "articles": ["order-cancel"], "facts": ["in preparation"]}
+{"id": "q09", "split": "test", "trait": "same", "question": "What does the membership cost?", "articles": ["membership"], "facts": ["29"]}
+{"id": "q10", "split": "test", "trait": "same", "question": "Do you deliver to Switzerland?", "articles": ["delivery-countries", "delivery-time", "delivery-cost"], "facts": ["yes", "we deliver", "deliver to"]}
+{"id": "q11", "split": "test", "trait": "same", "question": "How do I reset my password?", "articles": ["account-password"], "facts": ["forgot password"]}
+{"id": "q12", "split": "test", "trait": "same", "question": "Where do I find my invoice?", "articles": ["invoice-get"], "facts": ["my orders"]}
+{"id": "q13", "split": "dev", "trait": "other-words", "question": "I changed my mind about the trousers. Until when can they go back?", "articles": ["return-period"], "facts": ["30 days"]}
+{"id": "q14", "split": "test", "trait": "other-words", "question": "Do I get the money for shipping back as well if everything goes back?", "articles": ["refund-shipping"], "facts": ["standard"]}
+{"id": "q15", "split": "test", "trait": "other-words", "question": "The rain comes through my coat since I cleaned it. What can I do?", "articles": ["jacket-wash"], "facts": ["dryer", "spray"]}
+{"id": "q16", "split": "dev", "trait": "other-words", "question": "My phone is gone and with it the codes for signing in. What now?", "articles": ["account-2fa"], "facts": ["video call", "recovery codes"]}
+{"id": "q17", "split": "test", "trait": "other-words", "question": "The amount was debited two times. Is that normal?", "articles": ["payment-twice"], "facts": ["seven days", "7 days"]}
+{"id": "q18", "split": "test", "trait": "other-words", "question": "Someone ordered things with my profile. What do I do first?", "articles": ["account-stolen"], "facts": ["log out everywhere", "change the password", "change your password"]}
+{"id": "q19", "split": "test", "trait": "other-words", "question": "Can you put the parcel into one of those yellow boxes near the station?", "articles": ["delivery-pickup"], "facts": ["pick-up point"]}
+{"id": "q20", "split": "test", "trait": "other-words", "question": "The status has not moved for a week.", "articles": ["parcel-late"], "facts": ["search"]}
+{"id": "q21", "split": "dev", "trait": "other-words", "question": "The courier claims I got it, but I did not.", "articles": ["parcel-lost"], "facts": ["neighbours", "neighbors", "one working day"]}
+{"id": "q22", "split": "test", "trait": "other-words", "question": "Can I pay a third now and the rest later?", "articles": ["payment-instalments"], "facts": ["200"]}
+{"id": "q23", "split": "test", "trait": "other-words", "question": "My tent smells of mushrooms.", "articles": ["tent-care"], "facts": ["wet", "dry", "mould", "mold"]}
+{"id": "q24", "split": "test", "trait": "other-words", "question": "A seam of my rucksack opened after three years. Do I have to pay for that?", "articles": ["warranty"], "facts": ["five"]}
+{"id": "q25", "split": "test", "trait": "other-words", "question": "The zip of my old jacket from another shop is broken. Could you fix it?", "articles": ["repair"], "facts": ["25"]}
+{"id": "q26", "split": "dev", "trait": "other-words", "question": "The bill should be made out to my company.", "articles": ["invoice-get"], "facts": ["checkout"]}
+{"id": "q27", "split": "dev", "trait": "other-words", "question": "I threw the carton away. Is that a problem for sending it back?", "articles": ["return-box"], "facts": ["not needed", "any sturdy box", "not a problem", "no problem"]}
+{"id": "q28", "split": "test", "trait": "other-words", "question": "I got a present that I do not like. Could I get cash?", "articles": ["return-gift"], "facts": ["voucher"]}
+{"id": "q29", "split": "test", "trait": "other-words", "question": "Since yesterday it is 30 euros cheaper. That is annoying.", "articles": ["price-drop"], "facts": ["14 days"]}
+{"id": "q30", "split": "dev", "trait": "other-words", "question": "I want to stay warm in February in the mountains, minus five at night. Which one do I need?", "articles": ["sleeping-bag"], "facts": ["isbre"]}
+{"id": "q31", "split": "test", "trait": "other-words", "question": "My daughter's feet are rather broad. Which model?", "articles": ["boots-size"], "facts": ["bred"]}
+{"id": "q32", "split": "dev", "trait": "other-words", "question": "How do I get rid of your weekly mails?", "articles": ["newsletter"], "facts": ["48 hours", "link at the bottom", "contact"]}
+{"id": "q33", "split": "test", "trait": "other-words", "question": "We are a school and would like to pay after we get the goods.", "articles": ["payment-invoice"], "facts": ["30 days"]}
+{"id": "q34", "split": "test", "trait": "other-words", "question": "I typed the wrong street. Can it still be fixed?", "articles": ["delivery-address"], "facts": ["in preparation", "14:00"]}
+{"id": "q35", "split": "test", "trait": "exact-term", "question": "What does E7 mean on the Alp?", "articles": ["transceiver-codes"], "facts": ["antenna"]}
+{"id": "q36", "split": "dev", "trait": "exact-term", "question": "R-value for winter?", "articles": ["sleeping-bag"], "facts": ["4"]}
+{"id": "q37", "split": "dev", "trait": "exact-term", "question": "5,000 mm water column, which tent is that?", "articles": ["tent-fjell2"], "facts": ["fjell 2"]}
+{"id": "q38", "split": "test", "trait": "exact-term", "question": "Do you take American Express?", "articles": ["payment-methods"], "facts": ["not accept", "do not", "don't", "no"]}
+{"id": "q39", "split": "test", "trait": "exact-term", "question": "Does the app run on Android 10?", "articles": ["app-problems"], "facts": ["11"]}
+{"id": "q40", "split": "test", "trait": "exact-term", "question": "Which crampons fit the Storm Pro?", "articles": ["boots-size"], "facts": ["step-in"]}
+{"id": "q41", "split": "test", "trait": "exact-term", "question": "Is the Dal enough for 8 degrees?", "articles": ["sleeping-bag"], "facts": ["comfort", "yes"]}
+{"id": "q42", "split": "dev", "trait": "exact-term", "question": "Murgasse 12, is that you?", "articles": ["shop-graz"], "facts": ["graz"]}
+{"id": "q43", "split": "dev", "trait": "similar", "question": "How long do I have to wait for the money after you got my parcel back?", "articles": ["refund-time"], "facts": ["five working days"]}
+{"id": "q44", "split": "test", "trait": "similar", "question": "The box came with a broken lamp inside.", "articles": ["damaged-parcel", "warranty"], "facts": ["photo"]}
+{"id": "q45", "split": "test", "trait": "similar", "question": "I got a red one, but I ordered a blue one.", "articles": ["wrong-item"], "facts": ["photo", "free label"]}
+{"id": "q46", "split": "test", "trait": "similar", "question": "I want the same boots, one size bigger.", "articles": ["exchange-size"], "facts": ["return"]}
+{"id": "q47", "split": "test", "trait": "similar", "question": "How much is express and is it here tomorrow?", "articles": ["delivery-express"], "facts": ["14.90"]}
+{"id": "q48", "split": "dev", "trait": "similar", "question": "The express parcel came two days late. Do I get something back?", "articles": ["delivery-express"], "facts": ["surcharge"]}
+{"id": "q49", "split": "test", "trait": "similar", "question": "What do I pay for sending something back from Zurich?", "articles": ["return-switzerland"], "facts": ["12"]}
+{"id": "q50", "split": "dev", "trait": "similar", "question": "Customs in Basel wants a paper from you.", "articles": ["customs"], "facts": ["commercial invoice"]}
+{"id": "q51", "split": "dev", "trait": "similar", "question": "Can I return a climbing rope that I opened?", "articles": ["return-excluded"], "facts": ["not", "cannot", "no"]}
+{"id": "q52", "split": "test", "trait": "similar", "question": "Account locked after wrong passwords, how long?", "articles": ["account-locked"], "facts": ["30 minutes"]}
+{"id": "q53", "split": "test", "trait": "similar", "question": "Can I send the delivery costs back if I return half of the order?", "articles": ["refund-shipping"], "facts": ["stay", "not"]}
+{"id": "q54", "split": "test", "trait": "similar", "question": "May I bring an online purchase to your store?", "articles": ["return-shop"], "facts": ["id"]}
+{"id": "q55", "split": "test", "trait": "two-articles", "question": "I am a member. How long can I return a tent, and what is the postage from Germany?", "articles": ["membership", "return-how"], "facts": ["60"]}
+{"id": "q56", "split": "test", "trait": "two-articles", "question": "Can I pay a 90 euro order in three parts, or by invoice as a private person?", "articles": ["payment-instalments", "payment-invoice"], "facts": ["200"]}
+{"id": "q57", "split": "dev", "trait": "two-articles", "question": "I smell gas at the stove. Can I still take it on the plane tomorrow?", "articles": ["stove-safety"], "facts": ["not use", "do not"]}
+{"id": "q58", "split": "test", "trait": "two-articles", "question": "Student discount plus club discount on a jacket in the sale?", "articles": ["discount-student"], "facts": ["not", "cannot"]}
+{"id": "q59", "split": "test", "trait": "typo", "question": "how do i retrun a gfit wihtout order nubmer", "articles": ["return-gift"], "facts": ["voucher"]}
+{"id": "q60", "split": "test", "trait": "typo", "question": "pasword reset mail dosnt arive", "articles": ["account-password"], "facts": ["spam"]}
+{"id": "q61", "split": "test", "trait": "typo", "question": "wich sleping bag for 0 degres", "articles": ["sleeping-bag"], "facts": ["kar"]}
+{"id": "q62", "split": "dev", "trait": "typo", "question": "tentt wet storrage", "articles": ["tent-care"], "facts": ["dry", "wet"]}
+{"id": "q63", "split": "test", "trait": "german", "question": "Wie lange kann ich etwas zurückgeben?", "articles": ["return-period"], "facts": ["30"]}
+{"id": "q64", "split": "dev", "trait": "german", "question": "Mein Konto ist gesperrt. Wie lange dauert das?", "articles": ["account-locked"], "facts": ["30"]}
+{"id": "q65", "split": "test", "trait": "german", "question": "Was kostet der Versand nach Österreich?", "articles": ["delivery-cost"], "facts": ["4,90", "4.90"]}
+{"id": "q66", "split": "test", "trait": "serbian", "question": "Koliko dugo mogu da vratim robu?", "articles": ["return-period"], "facts": ["30"]}
+{"id": "q67", "split": "dev", "trait": "serbian", "question": "Da li šaljete u Norvešku i koliko košta?", "articles": ["delivery-cost", "delivery-countries"], "facts": ["14,90", "14.90"]}
+{"id": "q68", "split": "test", "trait": "serbian", "question": "Kako da operem nepromočivu jaknu?", "articles": ["jacket-wash"], "facts": ["30"]}
+{"id": "q69", "split": "test", "trait": "none", "question": "Do you sell bicycles?", "articles": [], "facts": []}
+{"id": "q70", "split": "dev", "trait": "none", "question": "Can I pay with Bitcoin?", "articles": [], "facts": []}
+{"id": "q71", "split": "test", "trait": "none", "question": "How do I sharpen a camping knife?", "articles": [], "facts": []}
+{"id": "q72", "split": "dev", "trait": "similar", "question": "Do you deliver to Japan?", "articles": ["delivery-countries"], "facts": ["no", "not", "only"]}
+{"id": "q73", "split": "test", "trait": "none", "question": "How many people work at Northpeak?", "articles": [], "facts": []}
+{"id": "q74", "split": "test", "trait": "none", "question": "Is there a parking space for campers at the shop?", "articles": [], "facts": []}
+{"id": "q75", "split": "dev", "trait": "none", "question": "Is the Storm boot vegan?", "articles": [], "facts": []}
+{"id": "q76", "split": "test", "trait": "none", "question": "What is the weight of the Isbre sleeping bag?", "articles": [], "facts": []}
+{"id": "q77", "split": "test", "trait": "none", "question": "Can I rent a tent for the weekend?", "articles": [], "facts": []}
+{"id": "q78", "split": "dev", "trait": "none", "question": "What is the best route up the Dachstein?", "articles": [], "facts": []}
+{"id": "q79", "split": "test", "trait": "none", "question": "Do you have a shop in Vienna?", "articles": [], "facts": []}
+{"id": "q80", "split": "test", "trait": "none", "question": "How do I insure my parcel for 2,000 euros?", "articles": [], "facts": []}
+{"id": "q81", "split": "dev", "trait": "none", "question": "Can I change the name on my gift card?", "articles": [], "facts": []}
+{"id": "q82", "split": "dev", "trait": "none", "question": "Does the Trail stove work with petrol?", "articles": [], "facts": []}
+{"id": "q83", "split": "test", "trait": "none", "question": "Can I earn points for purchases?", "articles": [], "facts": []}
+{"id": "q84", "split": "test", "trait": "none", "question": "What time is the last bus to Murgasse?", "articles": [], "facts": []}
+{"id": "q85", "split": "test", "trait": "none", "question": "Is the owner of the company Austrian?", "articles": [], "facts": []}
+{"id": "q86", "split": "test", "trait": "similar", "question": "Can I return a jacket that I wore for a week and washed?", "articles": ["return-period"], "facts": ["unused"]}
+{"id": "q87", "split": "test", "trait": "none", "question": "How long does the battery of the heated vest last?", "articles": [], "facts": []}
+{"id": "q88", "split": "test", "trait": "none", "question": "Do you buy used equipment?", "articles": [], "facts": []}
+{"id": "q89", "split": "dev", "trait": "none", "question": "Is the Fjell 2 available in green?", "articles": [], "facts": []}
+{"id": "q90", "split": "test", "trait": "none", "question": "Do you give first aid courses?", "articles": [], "facts": []}
+{"id": "q91", "split": "dev", "trait": "none", "question": "Who won the ski world cup last year?", "articles": [], "facts": []}
+{"id": "q92", "split": "test", "trait": "none", "question": "Can a friend pick up my order at the shop?", "articles": [], "facts": []}
