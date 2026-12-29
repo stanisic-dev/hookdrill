@@ -3,8 +3,9 @@
 x-fast: &fast
   HOOKDRILL_LEASE_S: "12" # longer than the longest call here (10 s), and short, so that a take-over does not take 45 s
   HOOKDRILL_REQUEUE_AFTER_S: "15"
-  HOOKDRILL_BACKOFF_BASE_S: "1"
-  HOOKDRILL_BACKOFF_CAP_S: "4"
+  # The pauses are random. With shorter ones, 12 tries can be used up before the 15 s fault is over.
+  HOOKDRILL_BACKOFF_BASE_S: "2"
+  HOOKDRILL_BACKOFF_CAP_S: "8"
 services:
   api:
     ports: !reset []

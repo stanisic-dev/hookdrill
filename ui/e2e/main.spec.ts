@@ -86,7 +86,7 @@ test("dead letters are replayed from the screen and arrive", async ({ page, requ
   await page.getByTitle("Start: Receiver rejects some").click();
   await expect(page.getByTestId("run")).toContainText("7 delivered, 3 dead", { timeout: 40_000 });
   await page.getByRole("link", { name: "Replay the dead letters" }).click();
-  await page.getByLabel("From source", { exact: true }).selectOption(source.name);
+  await page.getByRole("combobox", { name: "From source", exact: true }).selectOption(source.name);
   await expect(page.getByRole("cell", { name: "Dead letter" })).toHaveCount(3);
   await page.getByRole("button", { name: "Replay these" }).click();
   await expect(page.getByRole("dialog")).toContainText("3 dead letters will be sent again");
@@ -95,7 +95,7 @@ test("dead letters are replayed from the screen and arrive", async ({ page, requ
   await expect(page.getByText("Nothing matches these filters")).toBeVisible();
 
   await page.getByRole("link", { name: "Deliveries", exact: true }).click();
-  await page.getByLabel("From source", { exact: true }).selectOption(source.name);
+  await page.getByRole("combobox", { name: "From source", exact: true }).selectOption(source.name);
   await expect(page.getByRole("cell", { name: "Delivered" })).toHaveCount(10);
   await page.getByRole("row").filter({ hasText: "round 2" }).first().getByRole("link").click();
   await expect(page.getByRole("dialog").getByText("Replayed, round 2")).toBeVisible();
@@ -106,6 +106,7 @@ test("a worker dies: its deliveries are taken over by another one", async ({ pag
   await login(page);
   await sendFrom(page, source.name);
   await page.getByTitle("Start: A worker crashes").click();
+  await expect(page.getByTestId("run")).toContainText("A worker crashes"); // not the run before it
   // Not checked: "Silent for n s". Where containers start fast, the worker is back before the screen calls it silent.
   await expect(page.getByTestId("run")).toHaveAttribute("data-phase", "finished", { timeout: 60_000 });
   await expect(page.getByTestId("run")).toContainText("40 accepted. 40 delivered");
