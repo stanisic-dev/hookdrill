@@ -113,7 +113,11 @@ def connect(
         print("                      Secrets are shown only now.")
     print(f"  {WHERE[kind]}\n")
 
-    test = call("POST", f"/sources/{source['id']}/test", json={})
+    for _ in range(12):  # a new secret of an existing source is used by all API processes after 3 seconds at most
+        test = call("POST", f"/sources/{source['id']}/test", json={})
+        if test["status_code"] != 401:
+            break
+        time.sleep(0.5)
     if test["status_code"] != 202:
         raise Problem(f"the test webhook was not accepted: HTTP {test['status_code']} {test['detail'] or ''}")
     print("A signed test webhook (type test.ping) went in. Waiting for your application ...")

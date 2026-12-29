@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from . import auth, deliveries, egress, live, queue
 from .auth import Scope, require
+from .crypto import SecretBox
 from .errors import ApiError, Problem
 from .signatures import SourceKind, standard_key
 from .telemetry import log
@@ -143,6 +144,11 @@ def checked_standard(secret: str) -> str:
     return secret
 
 
+async def current_secret(c: Any, box: SecretBox, source_id: UUID) -> str:
+    cur = await c.execute("SELECT secret FROM sources WHERE id=%s FOR UPDATE", (source_id,))
+    return box.decrypt((await cur.fetchone())["secret"])
+
+
 async def set_routes(c: Any, source_id: UUID, ids: list[UUID]) -> None:
     unique = list(dict.fromkeys(ids))
     cur = await c.execute(
@@ -197,7 +203,8 @@ async def get_source(source_id: UUID, request: Request) -> Source:
 
 @router.patch("/sources/{source_id}", tags=["sources"], dependencies=[Admin], responses=NOT_FOUND)
 async def update_source(source_id: UUID, body: SourcePatch, request: Request) -> Source:
-    """Changes are used by all API replicas within 3 seconds."""
+    """Changes are used by all API replicas within 3 seconds. After a new secret the old one stays valid, until you
+    drop it or set another new one."""
     current = await get_source(source_id, request)
     if body.secret and body.drop_old_secret:
         raise ApiError(422, "invalid_request", "first set the new secret, then drop the old one in a second request")
@@ -205,7 +212,7 @@ async def update_source(source_id: UUID, body: SourcePatch, request: Request) ->
         checked_standard(body.secret)
     st = request.app.state
     async with st.pool.connection() as c, c.transaction():
-        if body.secret:
+        if body.secret and body.secret != await current_secret(c, st.box, source_id):  # twice the same: nothing to do
             await c.execute(
                 "UPDATE sources SET secret_old=secret, secret=%s WHERE id=%s", (st.box.encrypt(body.secret), source_id)
             )
@@ -213,6 +220,7 @@ async def update_source(source_id: UUID, body: SourcePatch, request: Request) ->
             await c.execute("UPDATE sources SET secret_old=NULL WHERE id=%s", (source_id,))
         if body.destination_ids is not None:
             await set_routes(c, source_id, body.destination_ids)
+    st.sources.forget(current.name)
     return await get_source(source_id, request)
 
 

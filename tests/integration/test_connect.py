@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app import connect
+from app import connect, ingest
 
 from .conftest import Env
 
@@ -46,6 +46,15 @@ async def test_connects_and_reports_success(env: Env, receiver, running, capsys)
     assert [s["id"] for s in before] == [s["id"] for s in after]
     destinations = await env.call("GET", "/destinations", 200)
     assert [d["url"] for d in destinations] == [f"{base}/nothing-here"]
+
+
+async def test_a_new_secret_that_another_process_has_not_seen_yet(env: Env, receiver, running, capsys, monkeypatch):
+    running(env.worker(env.http_consumer()))
+    base = await receiver(SECRET)
+    assert await run(env, "stripe", f"{base}/hook", "stripe", "whsec_one", SECRET) == 0
+    monkeypatch.setattr(ingest.SourceCache, "forget", lambda *_: None)  # as if another process had made the change
+    assert await run(env, "stripe", f"{base}/hook", "stripe", "whsec_two", SECRET) == 0
+    assert "WORKS" in capsys.readouterr().out
 
 
 async def test_problems_the_user_can_solve(env: Env, running, capsys):
