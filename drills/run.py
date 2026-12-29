@@ -313,12 +313,17 @@ class Drill:
 def worker_killed(d: Drill) -> None:
     """SIGKILL for one of two workers while it is delivering."""
     d.setup()
-    fail("?delay=1")  # the receiver needs 1 s, so many deliveries are in progress when the worker dies
+    fail("?delay=2")  # the receiver needs 2 s, so many deliveries are in progress when the worker dies
     victim = container("worker")
-    with d.sender.during(d.make_ids(1500), 60):
-        time.sleep(2.5)
-        docker("kill", "-s", "KILL", victim)
-        d.say("killed one worker (SIGKILL), its deliveries are half done")
+    left = "SELECT count(*) FROM delivery_attempts WHERE outcome = 'started' AND worker LIKE '" + victim[:12] + "%'"
+    with d.sender.during(d.make_ids(3000), 60):
+        for _ in range(3):  # on a machine that stands still for a moment, the worker may have nothing to lose
+            time.sleep(2.5)
+            docker("kill", "-s", "KILL", victim)
+            if half_done := int(sql(left)[0][0]):
+                break
+            docker("start", victim)
+        d.say(f"killed one worker (SIGKILL), {half_done} deliveries are half done")
     d.promises()
     docker("start", victim)
     d.finish()
@@ -502,6 +507,9 @@ def system() -> Iterator[None]:
     try:
         print("Starting an empty Surge ...", flush=True)
         compose("up", "-d", "--build", "--wait")
+        # For Docker a worker is "up" as soon as its process exists. On a busy machine it needs seconds more until it
+        # takes work, and killing a worker that has none proves nothing.
+        until("both workers take work", lambda: compose("logs", "worker").count("worker.start") >= 2)
         yield
     finally:
         if os.environ.get("DRILL_KEEP") != "1":
