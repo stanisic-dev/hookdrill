@@ -139,6 +139,20 @@ If it lasts longer, watch the number of waiting deliveries: at `SURGE_MAX_BACKLO
 2. Nothing in the log and exit code 137 in `docker compose ps -a`: killed because of memory. Lower `SURGE_WORKER_CONCURRENCY`.
 3. Did somebody press *A worker crashes* on the Live page? That kills one worker on purpose. `SURGE_LAB=false` turns it off.
 
+## Kubernetes: Postgres says "too many clients already"
+
+**What it means.** All pods together have opened every connection Postgres allows. The API cannot store webhooks and refuses them (503), and workers stand still. Usually somebody raised the maximum of workers or the pool size, and the first busy hour showed it.
+
+**What to do.** Do not start with `helm upgrade`: its migration job needs a connection too, waits, and fails. This happened in our [drill](../drills/k8s.py). Take workers away first:
+
+```bash
+kubectl -n surge annotate scaledobject surge-worker autoscaling.keda.sh/paused-replicas=2 --overwrite   # with autoscaling
+kubectl -n surge scale deploy surge-worker --replicas=2                                                 # without
+kubectl -n surge exec <postgres pod> -- psql -U surge -c "SELECT count(*) FROM pg_stat_activity"        # has to fall
+```
+
+Then correct the values, `helm upgrade`, and remove the pause (`paused-replicas-`). `database.maxConnections` must be the real limit of your Postgres; with a wrong number the check of the chart is worth nothing.
+
 ## Afterwards: how many were late?
 
 Do not take this number from Grafana. After a restart, Prometheus misses what a worker did before it was read for the first time. Postgres has every try:

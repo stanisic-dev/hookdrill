@@ -1,0 +1,20 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+# For planned work, e.g. a node that is emptied for an update: never take the last pod. (It cannot help against a crash.)
+{{- $want := dict "api" (int .Values.api.replicas) "worker" (int (.Values.worker.autoscaling.enabled | ternary .Values.worker.autoscaling.min .Values.worker.replicas)) }}
+{{- range $name, $n := $want }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels: {{- include "surge.labels" $ | nindent 4 }}
+spec:
+  {{- if gt $n 1 }}
+  minAvailable: 1
+  {{- else }}
+  maxUnavailable: 1 # there may be only one: "at least 1" would block the emptying of its node forever
+  {{- end }}
+  selector:
+    matchLabels: {{- include "surge.selector" (dict "root" $ "component" $name) | nindent 6 }}
+{{- end }}
+{{- end }}

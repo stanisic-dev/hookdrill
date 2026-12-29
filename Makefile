@@ -1,5 +1,9 @@
+# A failing command on the left of a pipe must fail the target.
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
+
 .PHONY: help setup up bus demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci \
-        ui-install ui ui-dev alerts e2e e2e-down
+        ui-install ui ui-dev alerts e2e e2e-down chart terraform k8s-up k8s-down k8s-drills
 
 help:            ## this list
 	@grep -E '^[a-z0-9-]+: .*##|^[a-z0-9-]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
@@ -89,4 +93,27 @@ e2e: setup ui-install ## screen in a real browser, against the running product
 e2e-down:
 	$(E2E) down -v
 
-ci: lint test audit alerts ui image ## everything CI does
+# Kubernetes. Needs helm, kubectl, k3d and kubeconform: ./scripts/tools.sh
+KUBECONFORM = kubeconform -strict -summary -kubernetes-version 1.34.0
+chart:           ## Helm chart: lint, valid for Kubernetes, refuses too many database connections
+	helm lint --strict deploy/helm/surge -f deploy/k8s/values-local.yaml
+	@# The type of KEDA (ScaledObject) is not part of Kubernetes and has no schema here; the drills test it.
+	helm template surge deploy/helm/surge -f deploy/k8s/values-local.yaml | $(KUBECONFORM) -skip ScaledObject
+	helm template surge deploy/helm/surge --set existingSecret=surge | $(KUBECONFORM)
+	$(KUBECONFORM) deploy/k8s/local.yaml
+	@if helm template surge deploy/helm/surge --set existingSecret=surge,worker.replicas=40 >/dev/null 2>&1; \
+	  then echo "40 workers need more connections than there are, but the chart accepted it"; exit 1; fi
+
+terraform:       ## GKE files: format and types only; nothing is created and no account is needed
+	cd deploy/terraform/gke && terraform fmt -check -diff && terraform init -backend=false -input=false && terraform validate
+
+k8s-up:          ## a Kubernetes cluster on this machine (k3d) with Surge in it, for trying things out
+	python3 drills/k8s.py up
+
+k8s-down:        ## delete that cluster
+	python3 drills/k8s.py down
+
+k8s-drills:      ## scaling, updates and lost pods in that cluster, with compared ids; one: python3 drills/k8s.py spike
+	python3 drills/k8s.py
+
+ci: lint test audit alerts ui image chart ## what CI does without a browser and a cluster

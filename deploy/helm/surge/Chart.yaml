@@ -1,0 +1,7 @@
+apiVersion: v2
+name: surge
+description: Self-hosted webhook gateway. Verifies, stores and forwards webhooks with retries.
+type: application
+version: 0.1.0 # of this chart
+appVersion: "0.2.0" # of Surge, and the default image tag
+kubeVersion: ">=1.30.0-0" # preStop.sleep

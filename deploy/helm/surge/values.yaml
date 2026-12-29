@@ -1,0 +1,63 @@
+# Postgres 14+, Redis 7+ and (optional) a Kafka-compatible bus are NOT part of this chart: data should not disappear
+# with `helm uninstall`. For trying things out, deploy/k8s/local.yaml has small ones.
+
+image:
+  repository: surge
+  tag: "" # empty = appVersion. Use a tag that is never moved, e.g. the commit
+  pullPolicy: IfNotPresent
+
+# Name of a Secret that you create. It is not in the values, because values end up in Git and in `helm get values`.
+#   database-url        postgresql://user:password@host:5432/surge
+#   redis-url           redis://host:6379/0
+#   encryption-key      32 random bytes, url-safe base64
+#   bootstrap-api-key   first admin key, 32+ characters
+existingSecret: ""
+
+# Everything else from app/config.py, as SURGE_<NAME>.
+config:
+  SURGE_LAB: "false"
+  SURGE_LEASE_S: "45"
+  SURGE_WORKER_CONCURRENCY: "256"
+  # SURGE_EGRESS_ALLOW: my-app.default.svc.cluster.local
+
+api:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 512Mi } # no CPU limit: it would slow a pod down even while the node has nothing to do
+  service: { type: ClusterIP, port: 80, nodePort: null }
+
+worker:
+  replicas: 2 # only without autoscaling
+  autoscaling:
+    enabled: false # needs KEDA in the cluster
+    min: 1 # not 0: a worker also moves due retries and finds lost work
+    max: 10
+    # Add workers until each has at most this many deliveries that nobody has taken yet ...
+    waitingPerWorker: 100
+    # ... and at most this many in progress. Keep it below SURGE_WORKER_CONCURRENCY, otherwise full workers look fine.
+    inProgressPerWorker: 200
+    pollSeconds: 5
+    # Scale in only when the lower number was enough for this long; a spike rarely comes alone.
+    scaleInAfterSeconds: 60
+    redis: { address: "", databaseIndex: "0" } # KEDA reads the queue length itself: host.namespace:port, no password
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+# The event bus. Off = no relay, no consumers, nothing is written to the outbox.
+bus:
+  brokers: ""
+  consumers: { audit: 1, analytics: 1 } # more than SURGE_BUS_PARTITIONS (6) of one kind have nothing to do
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+# More pods = more connections, and Postgres refuses them at a fixed number. The chart adds up what all pods can open
+# at the worst moment (every autoscaled worker, old and new pods during an update) and does not install if it is too much.
+database:
+  maxConnections: 100 # SHOW max_connections. Behind PgBouncer: its max_client_conn
+  reserved: 10 # for superusers, backups, a person with psql
+  poolSize: 5 # per API or worker process (SURGE_DB_POOL_SIZE)
+
+podDisruptionBudget: { enabled: true }

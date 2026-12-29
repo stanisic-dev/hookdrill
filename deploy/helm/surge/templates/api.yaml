@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-api
+  labels: {{- include "surge.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # first a new one that works, then one old one less
+  selector:
+    matchLabels: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 8 }}
+      annotations: {{- include "surge.podAnnotations" . | nindent 8 }}
+    spec:
+      {{- include "surge.podSecurity" . | nindent 6 }}
+      topologySpreadConstraints: # on different nodes if there are several
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 14 }}
+      terminationGracePeriodSeconds: 40 # 5 s waiting + at most 25 s for open requests + closing
+      containers:
+        - name: api
+          {{- include "surge.container" . | nindent 10 }}
+            - name: SURGE_BOOTSTRAP_API_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: bootstrap-api-key } }
+          args: [uvicorn, "app.api:create_app", --factory, --host, "0.0.0.0", --port, "8000", --no-access-log,
+                 --timeout-keep-alive, "75", --timeout-graceful-shutdown, "25",
+                 --ws-ping-interval, "10", --ws-ping-timeout, "10", --ws-max-size, "65536"]
+          ports:
+            - { name: http, containerPort: 8000 }
+          # "Stop" and "take this pod out of the service" are sent at the same moment. Without the pause, new requests
+          # still arrive at a pod that has stopped listening.
+          lifecycle:
+            preStop: { sleep: { seconds: 5 } }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe: # asks Postgres: no answer = no webhooks to this pod
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 3
+            timeoutSeconds: 3
+          livenessProbe: # does NOT ask Postgres: restarting the API does not repair a database
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-api
+  labels: {{- include "surge.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.api.service.type }}
+  selector: {{- include "surge.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.api.service.port }}
+      targetPort: http
+      {{- with .Values.api.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

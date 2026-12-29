@@ -1,0 +1,26 @@
+# The chart with the parts from local.yaml. Small and impatient on purpose: scaling takes seconds instead of minutes.
+image: { tag: k8s-1 }
+existingSecret: surge
+config:
+  SURGE_LAB: "false"
+  SURGE_EGRESS_ALLOW: receiver
+  SURGE_WORKER_CONCURRENCY: "20"
+  SURGE_LEASE_S: "15"
+  SURGE_REQUEUE_AFTER_S: "120" # shorter than a real backlog = waiting work is queued twice, and KEDA counts it twice
+  SURGE_BACKOFF_BASE_S: "0.5"
+  SURGE_BACKOFF_CAP_S: "3"
+api:
+  service: { type: NodePort, nodePort: 30080 }
+  resources: { requests: { cpu: 100m, memory: 160Mi }, limits: { memory: 512Mi } }
+worker:
+  resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+  autoscaling:
+    enabled: true
+    min: 1
+    max: 6
+    waitingPerWorker: 50
+    inProgressPerWorker: 15
+    scaleInAfterSeconds: 20
+    redis: { address: "redis.surge:6379" } # with the namespace: KEDA lives in another one
+bus: { brokers: "redpanda:9092" }
+database: { maxConnections: 60, reserved: 10, poolSize: 3 }

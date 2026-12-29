@@ -15,3 +15,7 @@ ui/dist
 ui/e2e
 ui/test-results
 ui/playwright-report
+.kube
+deploy
+loadtest
+.tools

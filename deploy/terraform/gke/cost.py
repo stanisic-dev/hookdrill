@@ -7,7 +7,7 @@ FREE_PER_MONTH = 74.40  # pays the cluster fee only
 SETUPS = {
     # local.yaml + values-local.yaml + KEDA, workers at their maximum of 6: 1.95 vCPU and 3 GiB, rounded up
     "try it": (3.0, 6.0),
-    # chart defaults: 2 API and 3 workers on average, relay, 2 consumers, KEDA; Postgres, Redis and the bus are elsewhere
+    # chart defaults: 2 API and 3 workers on average, relay, 2 consumers, KEDA; the data is elsewhere
     "leave it on": (1.75, 2.5),
 }
 

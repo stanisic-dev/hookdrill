@@ -102,3 +102,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make drill-all
+
+  # Files for Kubernetes and Terraform: valid without a cluster and without a cloud account.
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.17.3" }
+      - run: ./scripts/tools.sh helm kubeconform
+      - run: make chart terraform
+
+  # A real cluster: migration job, probes, KEDA, and webhooks that go in through the Service.
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: { CLUSTER_TOOL: kind }
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/tools.sh helm kubectl kind
+      - run: python3 drills/k8s.py smoke

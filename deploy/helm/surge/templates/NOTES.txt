@@ -1,0 +1,12 @@
+Surge {{ .Values.image.tag | default .Chart.AppVersion }} is installed.
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ .Release.Name }}-api
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-api 8000:{{ .Values.api.service.port }}
+
+Then open http://localhost:8000 and log in with the key `bootstrap-api-key` of the Secret {{ .Values.existingSecret }}.
+At the worst moment these pods open {{ include "surge.connections" . }} database connections; {{ sub (int .Values.database.maxConnections) (int .Values.database.reserved) }} are available.
+{{- if .Values.worker.autoscaling.enabled }}
+
+Autoscaling works only if this says READY True (Helm does not check it):
+  kubectl -n {{ .Release.Namespace }} get scaledobject {{ .Release.Name }}-worker
+{{- end }}

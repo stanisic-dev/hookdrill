@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import secrets
+import select
 import subprocess
 import sys
 import threading
@@ -122,6 +123,10 @@ class Sender:
         self.started.append(t0)
         c = getattr(self.local, "c", None) or http.client.HTTPConnection("127.0.0.1", API, timeout=15)
         self.local.c = c
+        # The server closes idle connections when it stops. Usual clients look before they use one again, so do we;
+        # "unknown" then really means that a request was on its way.
+        if c.sock and select.select([c.sock], [], [], 0)[0]:
+            c.close()
         try:
             c.request("POST", f"/webhooks/{self.source}", body, headers)
             r = c.getresponse()
