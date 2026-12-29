@@ -202,7 +202,7 @@ class Sender:
 
 def _flood_part(source: str, ids: list[str], per_second: float) -> tuple:
     s = Sender(source)
-    s.stream(ids, per_second, threads=200)
+    s.stream(ids, per_second, threads=600)  # 240 per second with answers after 6 s: 1,440 requests in progress
     return s.answers, s.first_time, s.event_ids, s.ms, s.started
 
 
