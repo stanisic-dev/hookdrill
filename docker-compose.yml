@@ -30,6 +30,7 @@ x-app-env: &app-env
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped # everything comes back by itself after a crash or a reboot; `make down` really stops it
     environment: { POSTGRES_USER: surge, POSTGRES_PASSWORD: surge, POSTGRES_DB: surge }
     command: ["postgres", "-c", "max_connections=200"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
@@ -37,6 +38,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     volumes: ["redisdata:/data"]
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 3s, retries: 30 }
@@ -44,12 +46,14 @@ services:
   api:
     build: .
     image: surge:local
+    restart: unless-stopped
     environment:
       <<: *app-env
       SURGE_BOOTSTRAP_API_KEY: ${SURGE_BOOTSTRAP_API_KEY:-}
       SURGE_MAX_BACKLOG: ${SURGE_MAX_BACKLOG:-10000}
       RECEIVER_SECRET: ${RECEIVER_SECRET:-} # only read by app/demo.py
     ports: ["127.0.0.1:${SURGE_PORT:-8000}:8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"] # the receiver check runs here, the worker needs it for deliveries
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -73,6 +77,7 @@ services:
   # Stands in for your application; see app/receiver.py.
   receiver:
     image: surge:local
+    restart: unless-stopped
     command: ["uvicorn", "app.receiver:from_env", "--factory", "--host", "0.0.0.0", "--port", "9000", "--no-access-log"]
     environment: { RECEIVER_SECRET: "${RECEIVER_SECRET:?run make setup first}" }
     ports: ["127.0.0.1:${RECEIVER_PORT:-9000}:9000"]
