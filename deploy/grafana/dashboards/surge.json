@@ -276,7 +276,7 @@
   {
    "id": 26,
    "type": "stat",
-   "title": "Browsers connected",
+   "title": "Browsers",
    "description": "",
    "gridPos": {
     "x": 9,
@@ -452,7 +452,8 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "currencyUSD"
+     "unit": "currencyUSD",
+     "noValue": "none"
     },
     "overrides": []
    },

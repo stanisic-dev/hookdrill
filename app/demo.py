@@ -88,7 +88,7 @@ def main() -> int:
     for name, ok in checks.items():
         print(f"   {'PASS' if ok else 'FAIL'}  {name}")
     call("DELETE", f"/sources/{src['id']}")
-    print("\nThe API key is in .env (SURGE_BOOTSTRAP_API_KEY). API documentation: http://localhost:8000/docs")
+    print("\nNow open the screen: http://localhost:8000 (the key is SURGE_BOOTSTRAP_API_KEY in .env).")
     return 0 if all(checks.values()) else 1
 
 
