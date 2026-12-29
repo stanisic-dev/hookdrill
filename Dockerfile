@@ -16,7 +16,7 @@ RUN pip install --require-hashes -r requirements-support.lock
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
 COPY app ./app
 COPY support ./support
-RUN useradd --system --uid 10001 surge
+RUN chmod -R a+rX /srv && useradd --system --uid 10001 surge
 USER surge
 EXPOSE 9200
 CMD ["python", "-m", "support.service"]
@@ -31,6 +31,8 @@ COPY pyproject.toml README.md ./
 COPY app ./app
 RUN pip install --no-deps . && useradd --system --uid 10001 surge
 COPY --from=ui /ui/dist ./ui/dist
+# With a strict umask (077) a clone is readable only by its owner, and COPY keeps that.
+RUN chmod -R a+rX /srv
 USER surge
 EXPOSE 8000 9100
 # API by default, one process per container; the worker service overrides the command.
