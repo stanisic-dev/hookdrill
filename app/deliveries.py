@@ -191,19 +191,23 @@ class Settlement:
     duration_ms: int | None = None
     result: dict[str, Any] | None = None
     retry_in_s: float | None = None
+    key: str | None = None  # the conversation; set = also tell the event bus when this ends the delivery
 
 
 async def settle_many(pool: Pool, items: Sequence[Settlement]) -> list[float | None]:
     """Record how tries ended. Works only with the current lease.
 
     Returns for each one the seconds since the event was received, or None if another worker took over meanwhile. In
-    that case the delivery is left alone, but the history row says 'late': the call did happen."""
+    that case the delivery is left alone, but the history row says 'late': the call did happen.
+
+    The event for the bus goes into the outbox here, in the same statement: a delivery cannot be finished without its
+    event, and there is no event for a delivery that is not finished."""
     async with pool.connection() as c:
         cur = await c.execute(
             """WITH n AS MATERIALIZED (
                    SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::text[], %s::text[], %s::text[], %s::int[],
-                                        %s::text[], %s::int[], %s::text[], %s::float8[])
-                        AS n(id, lease, status, outcome, error, code, body, ms, result, retry)),
+                                        %s::text[], %s::int[], %s::text[], %s::float8[], %s::text[])
+                        AS n(id, lease, status, outcome, error, code, body, ms, result, retry, key)),
                mine AS (
                    SELECT d.id FROM deliveries d JOIN n ON n.id=d.id AND n.lease=d.lease
                    WHERE d.status='delivering' ORDER BY d.id FOR UPDATE OF d),
@@ -213,12 +217,22 @@ async def settle_many(pool: Pool, items: Sequence[Settlement]) -> list[float | N
                        next_attempt_at=now() + make_interval(secs => n.retry), lease_until=NULL, updated_at=now(),
                        finished_at=CASE WHEN n.status='retrying' THEN NULL ELSE now() END
                    FROM n JOIN mine ON mine.id=n.id WHERE d.id=n.id AND d.lease=n.lease
-                   RETURNING d.id, d.lease, d.event_id),
+                   RETURNING d.id, d.lease, d.event_id, d.destination_id, d.round, d.attempts, d.finished_at),
                a AS (
                    UPDATE delivery_attempts a
                    SET outcome=CASE WHEN EXISTS (SELECT 1 FROM d WHERE d.lease=n.lease) THEN n.outcome ELSE 'late' END,
                        error=n.error, status_code=n.code, response_body=n.body, duration_ms=n.ms
-                   FROM n WHERE a.delivery_id=n.id AND a.lease=n.lease)
+                   FROM n WHERE a.delivery_id=n.id AND a.lease=n.lease),
+               o AS (
+                   INSERT INTO outbox (key, payload)
+                   SELECT n.key, jsonb_build_object('v', 1, 'delivery_id', d.id, 'source', s.name,
+                       'destination', t.name, 'webhook_id', e.external_id, 'webhook_type', e.type,
+                       'conversation', n.key, 'status', n.status, 'round', d.round, 'attempts', d.attempts,
+                       'last_status', n.code, 'error', n.error, 'received_at', e.received_at,
+                       'finished_at', d.finished_at)
+                   FROM d JOIN n ON n.lease=d.lease JOIN events e ON e.id=d.event_id JOIN sources s ON s.id=e.source_id
+                          JOIN destinations t ON t.id=d.destination_id
+                   WHERE n.key IS NOT NULL AND n.status IN ('delivered', 'dead'))
                SELECT d.lease, EXTRACT(EPOCH FROM (now() - e.received_at))::float AS age
                FROM d JOIN events e ON e.id=d.event_id""",
             (
@@ -232,6 +246,7 @@ async def settle_many(pool: Pool, items: Sequence[Settlement]) -> list[float | N
                 [x.duration_ms for x in items],
                 [json.dumps(x.result) if x.result is not None else None for x in items],
                 [x.retry_in_s for x in items],
+                [x.key for x in items],
             ),
         )
         ages = {str(r["lease"]): float(r["age"]) for r in await cur.fetchall()}

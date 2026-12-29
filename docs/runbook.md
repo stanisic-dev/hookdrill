@@ -113,6 +113,24 @@ If it lasts longer, watch the number of waiting deliveries: at `SURGE_MAX_BACKLO
 2. **One:** tell its owner. Nothing to do in Surge; the deliveries arrive when it is back.
 3. **All:** the problem is on our side. DNS or the network of the worker container: `docker compose exec worker python -c "import urllib.request as u; print(u.urlopen('https://example.com').status)"`
 
+## SurgeBusBehind
+
+**Means:** finished deliveries have been waiting for the event bus for more than five minutes. Webhooks are received and delivered as always. Audit log and analytics stand still. Nothing is lost: the events wait in the Postgres table `outbox`.
+
+1. `docker compose ps -a redpanda relay`, then `docker compose logs --tail 50 relay`. `relay.failed` names the reason.
+2. Bus gone: `docker compose up -d redpanda`. The relay notices it by itself within 10 seconds and sends everything that waited.
+3. It will take hours? Watch the size: `SELECT count(*), pg_size_pretty(pg_total_relation_size('outbox')) FROM outbox`. About 1 KB per delivery. Never delete rows here, they are the only copy.
+
+## SurgeConsumerStopped
+
+**Means:** the relay sends events, but `audit` or `analytics` reads none.
+
+1. `docker compose ps -a audit analytics`, then the log of the one that is not running.
+2. `consumer.postgres` in the log: it cannot write and tries the same events again until it can. Repair Postgres.
+3. Start it: `docker compose up -d audit analytics`. It continues where it stopped. The topic keeps events for `SURGE_BUS_RETENTION_DAYS`; **a consumer that is away for longer misses events**.
+4. Where is it? `docker compose exec redpanda rpk group describe surge.deliveries.v1.audit`, column LAG.
+5. The sums are wrong because of a bug? Repair it, stop the consumer, `docker compose run --rm analytics surge-consumer analytics replay --rebuild`, start it again. This can only bring back what the topic still has.
+
 ## SurgeWorkersCrash
 
 **Means:** one worker starts again and again. An update restarts each of them once and does not trigger this.

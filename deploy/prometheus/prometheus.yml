@@ -7,3 +7,5 @@ scrape_configs:
     dns_sd_configs: [{ names: ["api"], type: A, port: 8000 }]
   - job_name: worker
     dns_sd_configs: [{ names: ["worker"], type: A, port: 9100 }]
+  - job_name: bus # only with `make bus`
+    dns_sd_configs: [{ names: ["relay", "audit", "analytics"], type: A, port: 9100 }]

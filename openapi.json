@@ -1866,6 +1866,274 @@
         }
       }
     },
+    "/v1/analytics": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Analytics",
+        "description": "Finished deliveries per time step, source and destination, oldest first. Days are UTC days.",
+        "operationId": "analytics_v1_analytics_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: 24 hours before `end`",
+              "title": "Start"
+            },
+            "description": "Default: 24 hours before `end`"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: now",
+              "title": "End"
+            },
+            "description": "Default: now"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "minute",
+                "hour",
+                "day"
+              ],
+              "type": "string",
+              "default": "hour",
+              "title": "Step"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or unknown API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the needed scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited, see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/audit": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Audit",
+        "description": "One entry per finished delivery round, newest first. Entries stay when old events are deleted.",
+        "operationId": "audit_v1_audit_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "webhook_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Webhook Id"
+            }
+          },
+          {
+            "name": "delivery_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delivery Id"
+            }
+          },
+          {
+            "name": "conversation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or unknown API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the needed scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited, see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/simulations/challenge": {
       "post": {
         "tags": [
@@ -2631,6 +2899,130 @@
           "duration_ms"
         ],
         "title": "Attempt"
+      },
+      "AuditEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "Id of the event on the bus"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Finished At"
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Delivery Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "destination": {
+            "type": "string",
+            "title": "Destination"
+          },
+          "webhook_id": {
+            "type": "string",
+            "title": "Webhook Id",
+            "description": "The sender's id"
+          },
+          "webhook_type": {
+            "type": "string",
+            "title": "Webhook Type"
+          },
+          "conversation": {
+            "type": "string",
+            "title": "Conversation"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "delivered",
+              "dead"
+            ],
+            "title": "Status"
+          },
+          "round": {
+            "type": "integer",
+            "title": "Round"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "finished_at",
+          "delivery_id",
+          "source",
+          "destination",
+          "webhook_id",
+          "webhook_type",
+          "conversation",
+          "status",
+          "round",
+          "attempts",
+          "last_status",
+          "error"
+        ],
+        "title": "AuditEntry"
+      },
+      "AuditPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AuditPage"
       },
       "Challenge": {
         "properties": {
@@ -3700,6 +4092,28 @@
         ],
         "title": "ReplayOut"
       },
+      "Report": {
+        "properties": {
+          "bus": {
+            "type": "boolean",
+            "title": "Bus",
+            "description": "false: the event bus is off (SURGE_BUS_BROKERS), so nothing new is counted"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Sums"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bus",
+          "items"
+        ],
+        "title": "Report"
+      },
       "RunIn": {
         "properties": {
           "scenario": {
@@ -4219,6 +4633,52 @@
           "workers"
         ],
         "title": "Stats"
+      },
+      "Sums": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "destination": {
+            "type": "string",
+            "title": "Destination"
+          },
+          "delivered": {
+            "type": "integer",
+            "title": "Delivered"
+          },
+          "dead": {
+            "type": "integer",
+            "title": "Dead"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "description": "Requests that were needed. More than delivered + dead = there were retries"
+          },
+          "average_seconds": {
+            "type": "number",
+            "title": "Average Seconds",
+            "description": "From the arrival of the webhook until its delivery was finished"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "source",
+          "destination",
+          "delivered",
+          "dead",
+          "attempts",
+          "average_seconds"
+        ],
+        "title": "Sums"
       },
       "TestIn": {
         "properties": {

@@ -75,7 +75,8 @@ async def pool(settings: Settings) -> AsyncIterator[db.Pool]:
     await db.migrate(p)
     async with p.connection() as c:
         await c.execute(
-            "TRUNCATE sources, destinations, routes, events, deliveries, delivery_attempts, api_keys, simulations"
+            "TRUNCATE sources, destinations, routes, events, deliveries, delivery_attempts, api_keys, simulations, "
+            "outbox, audit_log, analytics_minutes, analytics_seen"
         )
     yield p
     await p.close()

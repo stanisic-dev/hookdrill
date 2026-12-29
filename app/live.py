@@ -31,7 +31,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import auth, deliveries, metrics, queue
+from . import auth, bus, deliveries, metrics, queue
 from .config import Settings
 from .db import Pool
 from .telemetry import log
@@ -252,6 +252,9 @@ class Hub:
             with contextlib.suppress(RedisError, OSError, TimeoutError):  # measure() has written down that it failed
                 async with asyncio.timeout(3):
                     await queue.measure(self.r, self.s)
+            if self.s.bus_brokers:
+                with contextlib.suppress(Exception):
+                    await bus.measure_outbox(self.pool)
             await asyncio.sleep(5)
 
     async def snapshot(self, slow: bool = True) -> dict[str, Any]:

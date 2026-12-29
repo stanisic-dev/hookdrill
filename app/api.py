@@ -12,7 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import auth, db, errors, ingest, lab, live, queue, simulations, ui, v1
+from . import auth, db, errors, ingest, lab, live, queue, reports, simulations, ui, v1
 from .config import Settings, get_settings
 from .crypto import SecretBox
 from .egress import Allow
@@ -46,7 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pool = await db.open_pool(s.database_url, max_size=s.db_pool_size, acquire_timeout_s=s.db_acquire_timeout_s)
         redis = queue.connect(s.redis_url, timeout_s=2)
         init_state(app, s, pool, redis)
-        await db.migrate(pool)
+        await db.prepare(pool, s.migrate_on_start)
         await auth.ensure_bootstrap_key(pool, s.bootstrap_api_key)
         try:
             await queue.ensure_group(redis, s.stream, s.group)
@@ -68,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(ingest.WebhookPath, handle=webhook)
     app.include_router(ingest.make_router(webhook))
     app.include_router(v1.router)
+    app.include_router(reports.router)
     app.include_router(simulations.router)
     app.include_router(lab.router)
     app.include_router(live.router)

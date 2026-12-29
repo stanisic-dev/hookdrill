@@ -28,15 +28,15 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from prometheus_client import start_http_server
 from redis.asyncio import Redis
 
-from . import db, deliveries, live, metrics, queue
+from . import bus, db, deliveries, live, metrics, queue
 from .batcher import Batcher
 from .config import Settings, get_settings
 from .consumers import Consumer, HttpConsumer, Outcome, TriageConsumer
 from .crypto import SecretBox
 from .egress import Allow, Sender
+from .health import Health
 from .llm import make_provider
 from .retry import next_delay
 from .telemetry import context_for, log, setup_logging, setup_tracing, tracer
@@ -144,6 +144,7 @@ class Worker:
             "status_code": out.status_code,
             "response_body": out.response_body,
             "duration_ms": int((time.perf_counter() - t0) * 1000),
+            "key": bus.conversation(job["body"], job["external_id"]) if s.bus_brokers else None,
         }
         shown = {"last_status": out.status_code, "last_error": out.error}
         ctx = {"delivery_id": did, "destination": job["destination"], "attempt": n}
@@ -299,9 +300,8 @@ async def amain() -> None:
     box = SecretBox(s.encryption_key)
     setup_logging(s.log_level)
     setup_tracing(s.service_name + "-worker")
-    start_http_server(s.worker_metrics_port)
     pool = await db.open_pool(s.database_url, max_size=s.db_pool_size)
-    await db.migrate(pool)
+    await db.prepare(pool, s.migrate_on_start)
     r = queue.connect(s.redis_url, timeout_s=5)  # longer than the 1 s that XREADGROUP waits for new messages
     sender = Sender(Allow(s.egress_allow), max_connections=s.worker_concurrency)
     provider = make_provider(
@@ -318,7 +318,8 @@ async def amain() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, w.stop.set)
     try:
-        await w.run()
+        async with Health(s.worker_metrics_port).serve():
+            await w.run()
     finally:
         await sender.aclose()
         await r.aclose()

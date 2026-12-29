@@ -147,6 +147,23 @@ groups:
         annotations:
           summary: "{{ $value | humanizePercentage }} of the tries fail"
           runbook: docs/runbook.md#surgedestinationsfail
+      - alert: SurgeBusBehind
+        expr: max(surge_outbox_oldest_seconds) > 300
+        for: 2m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The event bus has not received anything for {{ $value | humanizeDuration }}. Deliveries are not affected; audit log and analytics stand still"
+          runbook: docs/runbook.md#surgebusbehind
+      - alert: SurgeConsumerStopped
+        # Counted by who still works, not by a "lag" the consumer reports itself: a dead one reports nothing.
+        expr: |
+          sum(increase(surge_relayed_total[10m])) > 0
+          and on() (count(sum by (consumer) (rate(surge_bus_events_total[10m])) > 0) or vector(0)) < 2
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Events go to the bus, but audit or analytics does not read them"
+          runbook: docs/runbook.md#surgeconsumerstopped
       - alert: SurgeWorkersCrash
         # max, not sum: with many workers one update would already look like a crash loop.
         expr: max(changes(process_start_time_seconds{job="worker"}[15m])) > 2

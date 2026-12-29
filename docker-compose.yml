@@ -1,4 +1,5 @@
 # make up          Surge on http://localhost:8000 (screen: /, API docs: /docs), test receiver on :9000
+# make bus         the same plus the event bus (Redpanda), the relay and two consumers
 # make monitoring  the same plus Grafana :3000, Prometheus :9090, Jaeger :16686
 # Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
 x-app-env: &app-env
@@ -9,6 +10,7 @@ x-app-env: &app-env
   SURGE_EGRESS_ALLOW: ${SURGE_EGRESS_ALLOW:-receiver,host.docker.internal}
   SURGE_BACKOFF_BASE_S: ${SURGE_BACKOFF_BASE_S:-5}
   SURGE_BACKOFF_CAP_S: ${SURGE_BACKOFF_CAP_S:-3600}
+  SURGE_BUS_BROKERS: ${SURGE_BUS_BROKERS:-} # `make bus` sets it
   SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
   SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-4-5}
   SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
@@ -76,6 +78,44 @@ services:
       interval: 3s
       retries: 20
 
+  # The event bus: Redpanda speaks the Kafka protocol, in one process and without a JVM. One node, so one copy of the data.
+  redpanda:
+    profiles: [bus]
+    image: redpandadata/redpanda:v26.2.2
+    command:
+      - redpanda start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda:9092
+    volumes: ["busdata:/var/lib/redpanda/data"]
+    healthcheck: { test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"], interval: 3s, timeout: 10s, retries: 40 }
+
+  relay: # outbox table -> bus
+    profiles: [bus]
+    image: surge:local
+    command: ["surge-relay"]
+    environment: *app-env
+    restart: unless-stopped
+    depends_on: { api: { condition: service_healthy } } # not on redpanda: it has to live without it
+
+  audit: # bus -> audit_log
+    profiles: [bus]
+    image: surge:local
+    command: ["surge-consumer", "audit"]
+    environment: *app-env
+    restart: unless-stopped
+    depends_on: { api: { condition: service_healthy } }
+
+  analytics: # bus -> analytics_minutes
+    profiles: [bus]
+    image: surge:local
+    command: ["surge-consumer", "analytics"]
+    environment: *app-env
+    restart: unless-stopped
+    depends_on: { api: { condition: service_healthy } }
+
   prometheus:
     profiles: [monitoring]
     image: prom/prometheus:v2.54.1
@@ -99,4 +139,5 @@ services:
 
 volumes:
   pgdata:
+  busdata:
   redisdata:

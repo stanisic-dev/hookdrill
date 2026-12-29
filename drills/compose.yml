@@ -1,5 +1,6 @@
 # Settings for the drills: own ports, and shorter waiting times, so that a recovery takes seconds instead of minutes.
 x-fast: &fast
+  SURGE_BUS_BROKERS: redpanda:9092 # every drill also checks what arrives on the event bus
   SURGE_LEASE_S: "8" # the longest call in the drills takes 5 s
   SURGE_REQUEUE_AFTER_S: "10"
   SURGE_BACKOFF_BASE_S: "0.5"
@@ -8,3 +9,6 @@ x-fast: &fast
 services:
   api: { environment: { <<: *fast, SURGE_MAX_BACKLOG: "2000" } }
   worker: { environment: *fast }
+  relay: { environment: *fast }
+  audit: { environment: *fast }
+  analytics: { environment: *fast }

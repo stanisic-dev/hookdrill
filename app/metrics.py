@@ -44,3 +44,12 @@ live_dropped = Counter("surge_live_dropped_total", "Live messages thrown away; d
 llm_tokens = Counter("surge_llm_tokens_total", "LLM tokens (triage example)", ["direction", "model"])
 llm_cost = Counter("surge_llm_cost_usd_total", "LLM cost in USD (triage example)", ["model"])
 llm_seconds = Histogram("surge_llm_seconds", "LLM call latency (triage example)", ["model"], buckets=LAT_BUCKETS)
+outbox_waiting = Gauge("surge_outbox_waiting", "Finished deliveries the event bus does not have yet")
+outbox_age = Gauge("surge_outbox_oldest_seconds", "Age of the oldest event that is waiting for the bus")
+bus_up = Gauge("surge_bus_up", "1 when the relay is connected to the event bus")
+relayed = Counter("surge_relayed_total", "Events the bus has confirmed")
+relay_errors = Counter("surge_relay_errors_total", "Sessions of the relay that ended with an error")
+bus_events = Counter(
+    "surge_bus_events_total", "Events read from the bus: new, repeated, unreadable", ["consumer", "outcome"]
+)
+bus_lag = Gauge("surge_bus_lag", "Events in the topic that this consumer has not handled yet", ["consumer"])

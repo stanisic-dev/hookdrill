@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     store_wait_s: float = 2.0
     db_pool_size: int = 10
     db_acquire_timeout_s: float = 2.0
+    # Every process brings the schema up to date when it starts. On Kubernetes one Job does it (surge-migrate), and
+    # the others only check.
+    migrate_on_start: bool = True
     stream_trim_maxlen: int = 200_000
 
     # REST API rate limit per key (token bucket): steady rate and burst.
@@ -57,6 +60,15 @@ class Settings(BaseSettings):
     requeue_after_s: float = 300.0
     # Finished events older than this are deleted. 0 = keep forever.
     retention_days: int = 30
+
+    # Event bus (Kafka protocol), optional: finished deliveries for other systems. Empty = off, nothing is written.
+    bus_brokers: str = ""
+    bus_topic: str = "surge.deliveries.v1"
+    bus_partitions: int = 6
+    bus_replicas: int = 1
+    bus_retention_days: int = 7
+    bus_batch: int = 500
+    bus_poll_s: float = 0.2
 
     llm_provider: str = Field(default="mock", description="mock | anthropic | openai")
     llm_model: str = "claude-haiku-4-5"
@@ -79,7 +91,7 @@ class Settings(BaseSettings):
     lab_receiver_secret: str = ""
     ui_dir: str = "ui/dist"
 
-    worker_metrics_port: int = 9100
+    worker_metrics_port: int = 9100  # also relay and consumers; with /healthz and /readyz (app/health.py)
     log_level: str = "INFO"
     service_name: str = "surge"
 

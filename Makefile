@@ -1,4 +1,4 @@
-.PHONY: help setup up demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci \
+.PHONY: help setup up bus demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci \
         ui-install ui ui-dev alerts e2e e2e-down
 
 help:            ## this list
@@ -22,14 +22,17 @@ drill-all:       ## break everything on purpose and compare the ids; one drill: 
 drill-%:
 	python3 drills/run.py $*
 
+bus: setup       ## start with the event bus: audit log and analytics
+	SURGE_BUS_BROKERS=redpanda:9092 docker compose --profile bus up -d --build --wait
+
 monitoring: setup ## start with Prometheus, Grafana and Jaeger
 	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile monitoring up -d --build --wait
 
 down:            ## stop, keep the data
-	docker compose --profile monitoring down
+	docker compose --profile monitoring --profile bus down
 
 clean:           ## stop and DELETE the data
-	docker compose --profile monitoring down -v
+	docker compose --profile monitoring --profile bus down -v
 
 dev:             ## install the locked development dependencies into the active virtualenv
 	pip install --require-hashes -r requirements-dev.lock

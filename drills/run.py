@@ -55,12 +55,16 @@ def docker(*args: str, check: bool = True, env: dict[str, str] | None = None) ->
 
 
 def compose(*args: str, check: bool = True, env: dict[str, str] | None = None) -> str:
-    files = ("-f", "docker-compose.yml", "-f", "drills/compose.yml")
+    files = ("-f", "docker-compose.yml", "-f", "drills/compose.yml", "--profile", "bus")
     return docker("compose", "--env-file", "/dev/null", "-p", PROJECT, *files, *args, check=check, env=env)
 
 
 def container(service: str) -> str:
     return compose("ps", "-a", "-q", service).split()[0]
+
+
+def worker_log() -> str:
+    return compose("logs", "--no-color", "worker")
 
 
 def sql(query: str) -> list[list[str]]:
@@ -292,6 +296,30 @@ class Drill:
             self.same("finished = done by the receiver", set(stored) - dead, {i for i, n in mine.items() if n})
             twice = [i for i, n in mine.items() if n > 1]
             self.check(not twice, f"no work was done twice {twice[:3] or ''}".rstrip())
+        self.bus()
+
+    def bus(self) -> None:
+        """Everything that finished is on the event bus, and both consumers have it exactly once."""
+        ended = sql(
+            "SELECT d.id, g.n FROM deliveries d JOIN events e ON e.id=d.event_id JOIN sources s ON s.id=e.source_id, "
+            f"generate_series(1, d.round) AS g(n) WHERE s.name='{self.tag}'"
+        )
+        waited = until("the event bus has everything", lambda: self.counted() == [len(ended)] * 2, 90)
+        rows = sql(f"SELECT delivery_id, round FROM audit_log WHERE source='{self.tag}'")
+        self.same("finished = audit log", {"/".join(r) for r in ended}, {"/".join(r) for r in rows})
+        self.check(
+            self.counted() == [len(ended)] * 2, f"audit and analytics count {self.counted()} ({waited:.0f} s later)"
+        )
+
+    def counted(self) -> list[int]:
+        """[rows of the audit log, sum of the analytics]: too few = lost, too many = counted twice"""
+        return [
+            int(sql(q + f" WHERE source='{self.tag}'")[0][0])
+            for q in (
+                "SELECT count(*) FROM audit_log",
+                "SELECT COALESCE(sum(delivered+dead), 0) FROM analytics_minutes",
+            )
+        ]
 
     def explain(self) -> None:
         """Something took long: show the slowest delivery with every try."""
@@ -303,7 +331,7 @@ class Drill:
             "FROM deliveries d JOIN events e ON e.id=d.event_id JOIN sources s ON s.id=e.source_id "
             f"WHERE s.name='{self.tag}' ORDER BY 1 DESC NULLS LAST LIMIT 1"
         )
-        found = compose("logs", "--no-color", "worker").count("reconcile.enqueued")
+        found = worker_log().count("reconcile.enqueued")
         self.say(f"the slowest one took {rows[0][0]} s: {rows[0][1]} (reconciler has helped {found} times so far)")
 
     def open_deliveries(self) -> int:
@@ -489,6 +517,74 @@ def spike_10x(d: Drill) -> None:
     fail()
 
 
+def bus_down(d: Drill) -> None:
+    """The event bus is gone for 20 seconds. Deliveries must not notice; the outbox catches up later."""
+    d.setup()
+    bus = container("redpanda")
+    with d.sender.during(d.make_ids(2000), 40):
+        time.sleep(2)
+        docker("kill", "-s", "KILL", bus)
+        d.say("the event bus is down")
+        before = len(d.delivered())
+        time.sleep(20)
+        during, waiting = len(d.delivered()) - before, int(sql("SELECT count(*) FROM outbox")[0][0])
+        docker("start", bus)
+        d.say("the event bus is back after 20 s")
+    d.promises()
+    d.check(during > 400, f"delivered while the bus was down: {during} of about 800")
+    d.check(waiting > 400, f"the fault was real: {waiting} events were waiting in the outbox")
+    empty = until("the outbox is empty", lambda: sql("SELECT count(*) FROM outbox") == [["0"]], 90)
+    d.say(f"the outbox has caught up {empty:.0f} s later")
+    d.finish()
+
+
+def bus_replay(d: Drill) -> None:
+    """Kill a consumer in the middle, then make both read everything again. The numbers must not change."""
+    d.setup()
+    victim = container("analytics")
+    with d.sender.during(d.make_ids(2000), 60):
+        time.sleep(3)
+        docker("kill", "-s", "KILL", victim)
+        d.say("killed the analytics consumer (SIGKILL)")
+        time.sleep(3)
+        docker("start", victim)
+    d.finish()
+    before = d.counted()
+
+    def replay(consumer: str, *more: str) -> str:
+        return compose("run", "--rm", "--no-deps", "-T", consumer, "surge-consumer", consumer, "replay", *more)
+
+    def repeated(consumer: str) -> int:
+        """From the metrics of the consumer: how many events it has seen before."""
+        read = "import urllib.request as u; print(u.urlopen('http://localhost:9100/metrics').read().decode())"
+        page = compose("exec", "-T", consumer, "python", "-c", read)
+        found = [
+            line for line in page.splitlines() if line.startswith("surge_bus_events_total") and '"repeated"' in line
+        ]
+        return int(float(found[0].split()[-1])) if found else 0
+
+    refused = False
+    try:
+        replay("audit")
+    except RuntimeError as e:
+        refused = "stop the running" in str(e)
+    d.check(refused, "a replay is refused while the consumer is running")
+    compose("stop", "audit", "analytics")
+    d.say(replay("audit").splitlines()[-1])
+    d.say(replay("analytics").splitlines()[-1])
+    compose("up", "-d", "--no-deps", "audit", "analytics")
+    for c in ("audit", "analytics"):
+        waited = until(f"{c} has read everything again", lambda c=c: repeated(c) >= before[0], 60)
+        d.say(f"{c} recognised {repeated(c)} events as already done ({waited:.0f} s)")
+    d.check(d.counted() == before, f"reading everything twice changes nothing: {before} -> {d.counted()}")
+    compose("stop", "analytics")
+    replay("analytics", "--rebuild")
+    d.say(f"analytics deleted its sums: {before} -> {d.counted()}")
+    compose("up", "-d", "--no-deps", "analytics")
+    until("analytics has counted again", lambda: d.counted() == before, 60)
+    d.check(d.counted() == before, f"counted again from the bus: {d.counted()}")
+
+
 DRILLS = {
     f.__name__: f
     for f in (
@@ -501,6 +597,8 @@ DRILLS = {
         duplicate_storm,
         poison,
         spike_10x,
+        bus_down,
+        bus_replay,
     )
 }
 
@@ -521,18 +619,17 @@ def system() -> Iterator[None]:
             compose("down", "-v", "--remove-orphans", check=False)
 
 
-def main() -> int:
-    names = sys.argv[1:] or list(DRILLS)
-    if unknown := set(names) - set(DRILLS):
-        print(f"unknown drill {', '.join(unknown)}; there are: {', '.join(DRILLS)}")
+def run_all(names: list[str], drills: dict, system: Callable, more: Callable[[], str]) -> int:
+    if unknown := set(names) - set(drills):
+        print(f"unknown drill {', '.join(unknown)}; there are: {', '.join(drills)}")
         return 2
     summary = []
     with system():
         for name in names:
             d = Drill(name)
-            print(f"\n== {name}: {(DRILLS[name].__doc__ or '').splitlines()[0]}", flush=True)
+            print(f"\n== {name}: {(drills[name].__doc__ or '').splitlines()[0]}", flush=True)
             try:
-                DRILLS[name](d)
+                drills[name](d)
             except Exception as e:  # noqa: BLE001 - one broken drill must not hide the others
                 d.check(False, f"the drill stopped: {type(e).__name__}: {e}")
                 with contextlib.suppress(Exception):
@@ -541,9 +638,16 @@ def main() -> int:
             summary.append((name, ok, len(d.results), time.monotonic() - d.t0))
             print(f"{'PASS' if ok else 'FAIL'} {name}", flush=True)
             if not ok:
-                print(compose("logs", "--no-color", "--tail", "30", "api", "worker", check=False)[-6000:])
-    print("\n" + "\n".join(f"{'PASS' if ok else 'FAIL'}  {n:<18}{c:3} checks {s:6.0f} s" for n, ok, c, s in summary))
+                print(more()[-6000:])
+    print("\n" + "\n".join(f"{'PASS' if ok else 'FAIL'}  {n:<21}{c:3} checks {s:6.0f} s" for n, ok, c, s in summary))
     return 0 if all(ok for _, ok, _, _ in summary) else 1
+
+
+def main() -> int:
+    names = sys.argv[1:] or list(DRILLS)
+    return run_all(
+        names, DRILLS, system, lambda: compose("logs", "--no-color", "--tail", "30", "api", "worker", check=False)
+    )
 
 
 if __name__ == "__main__":

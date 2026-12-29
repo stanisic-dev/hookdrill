@@ -17,6 +17,7 @@ dependencies = [
   "structlog>=24.1",
   "httpx>=0.27",
   "aiohttp>=3.12",
+  "aiokafka>=0.13",
   "cryptography>=42",
   "opentelemetry-api>=1.25",
   "opentelemetry-sdk>=1.25",
@@ -39,6 +40,9 @@ dev = [
 [project.scripts]
 surge-worker = "app.worker:main"
 surge-sim = "app.simulator:main"
+surge-migrate = "app.db:main"
+surge-relay = "app.relay:main"
+surge-consumer = "app.bus_consumers:main"
 
 [build-system]
 requires = ["setuptools>=69"]

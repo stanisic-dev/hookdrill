@@ -145,6 +145,38 @@ tests:
               summary: "Deliveries are waiting and workers are running, but nothing moves"
               runbook: docs/runbook.md#surgequeuestuck
 
+  - name: the bus is away for longer than a restart takes
+    interval: 1m
+    input_series:
+      - { series: 'surge_outbox_oldest_seconds{instance="relay"}', values: "0x10 0+60x3 0x20 _x40" }
+      - { series: 'surge_outbox_oldest_seconds{instance="api"}', values: "0x40 0+60x40" } # the relay is gone, the API still sees it
+    alert_rule_test:
+      - { eval_time: 14m, alertname: SurgeBusBehind, exp_alerts: [] }
+      - eval_time: 51m
+        alertname: SurgeBusBehind
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "The event bus has not received anything for 10m 0s. Deliveries are not affected; audit log and analytics stand still"
+              runbook: docs/runbook.md#surgebusbehind
+
+  - name: one of two consumers is gone. A night without webhooks is fine
+    interval: 1m
+    input_series:
+      - { series: 'surge_relayed_total', values: "0x30 0+100x60" }
+      - { series: 'surge_bus_events_total{consumer="audit",outcome="new"}', values: "0x30 0+100x60" }
+      - { series: 'surge_bus_events_total{consumer="analytics",outcome="new"}', values: "0x30 0+100x20 _x40" }
+    alert_rule_test:
+      - { eval_time: 30m, alertname: SurgeConsumerStopped, exp_alerts: [] }
+      - { eval_time: 50m, alertname: SurgeConsumerStopped, exp_alerts: [] }
+      - eval_time: 75m
+        alertname: SurgeConsumerStopped
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "Events go to the bus, but audit or analytics does not read them"
+              runbook: docs/runbook.md#surgeconsumerstopped
+
   - name: the queue grows for a long time. A burst that is being worked off is fine
     interval: 1m
     input_series:

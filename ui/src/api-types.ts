@@ -269,6 +269,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics
+         * @description Finished deliveries per time step, source and destination, oldest first. Days are UTC days.
+         */
+        get: operations["analytics_v1_analytics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit
+         * @description One entry per finished delivery round, newest first. Entries stay when old events are deleted.
+         */
+        get: operations["audit_v1_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/simulations/challenge": {
         parameters: {
             query?: never;
@@ -452,6 +492,58 @@ export interface components {
             started_at: string;
             /** Duration Ms */
             duration_ms: number | null;
+        };
+        /** AuditEntry */
+        AuditEntry: {
+            /**
+             * Id
+             * Format: uuid
+             * @description Id of the event on the bus
+             */
+            id: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /**
+             * Delivery Id
+             * Format: uuid
+             */
+            delivery_id: string;
+            /** Source */
+            source: string;
+            /** Destination */
+            destination: string;
+            /**
+             * Webhook Id
+             * @description The sender's id
+             */
+            webhook_id: string;
+            /** Webhook Type */
+            webhook_type: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "delivered" | "dead";
+            /** Round */
+            round: number;
+            /** Attempts */
+            attempts: number;
+            /** Last Status */
+            last_status: number | null;
+            /** Error */
+            error: string | null;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /** Items */
+            items: components["schemas"]["AuditEntry"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** Challenge */
         Challenge: {
@@ -890,6 +982,16 @@ export interface components {
             /** Delivery Ids */
             delivery_ids: string[];
         };
+        /** Report */
+        Report: {
+            /**
+             * Bus
+             * @description false: the event bus is off (SURGE_BUS_BROKERS), so nothing new is counted
+             */
+            bus: boolean;
+            /** Items */
+            items: components["schemas"]["Sums"][];
+        };
         /** RunIn */
         RunIn: {
             /** Scenario */
@@ -1121,6 +1223,32 @@ export interface components {
             workers: {
                 [key: string]: unknown;
             }[];
+        };
+        /** Sums */
+        Sums: {
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Source */
+            source: string;
+            /** Destination */
+            destination: string;
+            /** Delivered */
+            delivered: number;
+            /** Dead */
+            dead: number;
+            /**
+             * Attempts
+             * @description Requests that were needed. More than delivered + dead = there were retries
+             */
+            attempts: number;
+            /**
+             * Average Seconds
+             * @description From the arrival of the webhook until its delivery was finished
+             */
+            average_seconds: number;
         };
         /** TestIn */
         TestIn: {
@@ -2488,6 +2616,130 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited, see Retry-After */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    analytics_v1_analytics_get: {
+        parameters: {
+            query?: {
+                /** @description Default: 24 hours before `end` */
+                start?: string | null;
+                /** @description Default: now */
+                end?: string | null;
+                step?: "minute" | "hour" | "day";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Report"];
+                };
+            };
+            /** @description Missing or unknown API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key lacks the needed scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limited, see Retry-After */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    audit_v1_audit_get: {
+        parameters: {
+            query?: {
+                webhook_id?: string | null;
+                delivery_id?: string | null;
+                conversation?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description Missing or unknown API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key lacks the needed scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
