@@ -23,8 +23,8 @@ Measured on 2026-12-29, the million at commit `5c5a209`, the short runs at `480a
 | split 3 | 1,500 | 33,530 | 742 | 3,846 | 0 | 21,729 | 3,363 ms | 712 | yes |
 | **million** | 500 | 1,091,705 | 454 | 75,410 | 0 | 10,822 | 3,312 ms | 453 | yes |
 
-* **1,091,705 webhooks were accepted, and none was lost or done twice by the receiver.** Not the totals were compared, but the ids: those k6 got a `202` for, those in Postgres, those marked as delivered, and those the receiver has done. SHA-256 of the sorted ids: `8bb35a9fc257efd6…`.
-* The receiver did not get any of them again after it had accepted it. At-least-once delivery allows that; it did not happen in this run. The 1,150,432 attempts include the retries after the errors on purpose.
+* **1,091,705 webhooks were accepted, and none was lost.** Not the totals were compared, but the ids: those k6 got a `202` for, those in Postgres, those marked as delivered, and those the receiver has done. SHA-256 of the sorted ids: `8bb35a9fc257efd6…`. The lists themselves are not in the repository, only the result of the comparison and this hash; to repeat the comparison, repeat the run.
+* The receiver did not get any of them again after it had accepted it (`repeated_at_receiver`: 0). At-least-once delivery allows that; it did not happen in this run. The 1,150,432 attempts include the retries after the errors on purpose.
 * **6 % of the requests were refused**: 75,410 answers with `503`, nothing stored. 500 per second was a little more than this machine could take while its other work went on. A sender that repeats loses nothing. GitHub does not repeat by itself.
 * **454 per second, not 1,000.** The sending took 40.1 minutes. The worst of the three short runs accepted 435 per second; that is the number to expect here, not the best one.
 * It did not matter much how full the tables were: 451 per second in the first quarter, 435 in the last one (whole minutes).

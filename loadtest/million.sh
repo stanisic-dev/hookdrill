@@ -106,7 +106,7 @@ r = {
     "database_mb": round(db["database_bytes"] / 1e6), "ids": ids,
 }
 r["all_wanted_accepted"] = r["accepted"] >= int(count)
-# The set of ids as one number, equal for all three sides only if the sets are equal.
+# A fingerprint of the ids that were answered 202. Comparing the three sides is done in reconcile.py, not with this.
 promised = sorted(l.strip() for l in (out / "run-ids.log").open() if l.strip() and not l.startswith("?"))
 r["sha256_of_promised_ids"] = hashlib.sha256("\n".join(promised).encode()).hexdigest()
 pathlib.Path(result).write_text(json.dumps(r, indent=1) + "\n")

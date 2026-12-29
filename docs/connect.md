@@ -41,7 +41,7 @@ docker network connect --alias my-app surge_default <your container>
 make connect KIND=github URL=http://my-app:3000/webhooks
 ```
 
-`my-app` is already allowed. For another name, add it to `.env` and restart: `SURGE_EGRESS_ALLOW=receiver,host.docker.internal,the-name`, then `make up`. Everything private that is not in this list is refused; that is the [protection against SSRF](adr/0006-ssrf.md).
+`my-app` is already allowed. For another name, add it to `.env` and restart: `SURGE_EGRESS_ALLOW=receiver,support,surge-example,my-app,host.docker.internal,the-name` (your line replaces the built-in list, so keep the names you use), then `make up`. Everything private that is not in this list is refused; that is the [protection against SSRF](adr/0006-ssrf.md).
 
 **Directly on this machine.** `URL=http://host.docker.internal:3000/webhooks`. Two things usually stand in the way:
 
@@ -65,6 +65,8 @@ hooks.example.com {
     }
 }
 ```
+
+Keep a limit for slow senders in the proxy too, because a stranger needs no signature to open a connection: in Caddy the global option `servers { timeouts { read_body 10s } }`, in nginx `client_body_timeout 10s` and `limit_conn`. Surge itself gives up on a body after 10 seconds (`408`) and counts only bytes that have really arrived, but it does not limit connections per address.
 
 The URL for the sender is then `https://hooks.example.com/webhooks/github`. While you develop you need none of this: GitHub and Stripe have command line tools that forward to your machine, see their pages.
 

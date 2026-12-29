@@ -73,8 +73,8 @@ That is a part of the output for a receiver that answers 200 to everything. Four
 |---|---|
 | your application is down | retries with growing, random pauses; then `dead` until you replay it |
 | the sender sends the same event twice | stored once, answered `200 {"duplicate": true}` |
-| a worker dies in the middle of a request | another worker takes over after 45 s; the history shows `abandoned`; **a repeated request is possible** |
-| the API dies after storing a webhook, before answering | the sender gets no answer and sends it again: answered as a duplicate; the stored one is delivered after 5 minutes at the latest |
+| a worker dies in the middle of a request | another worker takes over after about 45 to 60 s; the history shows `abandoned`; **a repeated request is possible** |
+| the API dies after storing a webhook, before answering | the sender gets no answer and sends it again: answered as a duplicate; the stored one is delivered a little more than 5 minutes later at the latest |
 | Redis is down | webhooks are still accepted; delivery continues when Redis is back |
 | Redis loses its data | Postgres knows what is unfinished; the work is put back in the queue |
 | Postgres is down or does not answer | webhooks are refused with `503`; the sender has to retry (GitHub does not do it by itself) |
@@ -88,6 +88,7 @@ Known limits:
 * On a late retry or replay the *original* Stripe signature is older than Stripe's 5 minutes. Verify the signature by Surge instead.
 * GitHub's "Redeliver" button reuses the id, so Surge answers "duplicate". Use the Surge replay.
 * Bodies up to 1 MiB. Events are deleted 30 days after arrival, unless still unfinished. A source without a destination stores events but never forwards them later.
+* No limit of connections per address. Slow senders are cut off after 10 seconds; the rest is the job of the [proxy in front](docs/connect.md#let-the-sender-reach-surge).
 * No daily limit for the cost of the language model in the triage example. Each ticket costs at most two calls, but nothing limits the number of tickets.
 * While Redis is down the REST API rate limit is off, and so is the limit on waiting deliveries: webhooks are accepted as long as Postgres can store them.
 
@@ -123,9 +124,9 @@ Every technology here has a page that says which problem it solves, what was rej
 
 ## Measured
 
-Every number has a command, a commit and raw output in this repository. The machine is shared and was busy with other work, so read the speeds as "at least this".
+The numbers in this section have a command, a commit and raw output in this repository. (Some explanations in the other pages quote a number that was read while looking for a cause, for example from a profiler. For those there is no stored output.) The machine is shared and was busy with other work, so read the speeds as "at least this".
 
-**A million, compared id by id.** 1,091,705 different webhooks were accepted in 40 minutes. The same 1,091,705 ids are in Postgres, delivered, and done exactly once by the receiver, although 5 % of the deliveries failed on purpose.
+**A million, compared id by id.** 1,091,705 different webhooks were accepted in 40 minutes. The same 1,091,705 ids are in Postgres, marked as delivered, and at the receiver, which got none of them again after it had accepted it. 5 % of the deliveries failed on purpose.
 
 | | worst of three short runs | the million |
 |---|---:|---:|
@@ -185,7 +186,7 @@ Every number has a command, a commit and raw output in this repository. The mach
 
 I did not type this code. AI coding agents did, over a few days, from written requirements. My part: what the product must do, what stays out, which trade-offs are right (the decisions), and not believing "it works". The rules the agents worked under:
 
-* Every number in the documentation comes from a command that anybody can run again. Failures are written down as failures.
+* The measurements come from commands that anybody can run again. Failures are written down as failures.
 * Tests have to be able to fail: bugs were put into the code on purpose to see whether the tests catch them.
 * Failure drills compare ids and must prove that the failure really hit.
 * At the end, two other agents that had seen neither the plan nor the notes looked for errors, and for claims in this README that the code does not keep. [What they found](docs/review.md)
