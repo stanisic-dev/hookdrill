@@ -45,7 +45,7 @@ The first line and the exit code say how the whole run ended. (`make` reports ev
 
 | result | exit code | meaning |
 |---|---:|---|
-| `passed` | 0 | everything was checked, no mistake found |
+| `passed` | 0 | no mistake found, and nothing had to stay open. The three checks that need an application that can break on purpose are skipped without `--control` |
 | `failed` | 1 | at least one check found a mistake |
 | not started | 2 | wrong URL, unknown host, or a target that is not allowed |
 | `unverified` | 3 | no mistake found, but not everything could be checked: no `PROBE`, or the limit for this target was reached. `python -m app.simulator --allow-unverified` turns this into 0 |
