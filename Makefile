@@ -27,10 +27,12 @@ drill-%:
 	python3 drills/run.py $*
 
 bus: setup       ## start with the event bus: audit log and analytics
-	SURGE_BUS_BROKERS=redpanda:9092 docker compose --profile bus up -d --build --wait
+	@./scripts/turn-on.sh bus
+	docker compose up -d --build --wait
 
 monitoring: setup ## start with Prometheus, Grafana and Jaeger
-	OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile monitoring up -d --build --wait
+	@./scripts/turn-on.sh monitoring
+	docker compose up -d --build --wait
 
 down:            ## stop, keep the data
 	docker compose --profile monitoring --profile bus down
