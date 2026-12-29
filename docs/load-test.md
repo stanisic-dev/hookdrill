@@ -1,5 +1,45 @@
 # Load test
 
+Two tests: **a million webhooks** at about the rate this machine can take, and a shorter benchmark with more load than it can take.
+
+## A million webhooks
+
+```bash
+loadtest/million.sh find 600 800 1000 1200      # which rate can be sustained?
+loadtest/million.sh run short-1 500 60000       # three times
+loadtest/million.sh split split-1 1500 60000    # three times: first only receiving, then only forwarding
+EXTRA=20 loadtest/million.sh run million 500 1000000   # about 40 minutes and 1.7 GB of database
+```
+
+Measured on 2026-12-29, the million at commit `5c5a209`, the short runs at `480a26b`; between them only the simulator, the demo and documentation changed. Budget: 4 API and 4 worker processes with 1 CPU each, Postgres 4 CPU. 5 % of the deliveries get an error on purpose, and 2 % of the webhooks are sent twice. Every run starts with an empty database. Raw output: [loadtest/results/million](../loadtest/results/million).
+
+| run | offered/s | accepted | accepted/s | refused on purpose | errors | not sent by k6 | answer p95 | delivered/s | same ids on all sides |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| short 1 | 500 | 60,283 | 480 | 25 | 0 | 963 | 1,623 ms | 478 | yes |
+| short 2 | 500 | 55,457 | 435 | 2,152 | 0 | 3,790 | 2,924 ms | 429 | yes |
+| short 3 | 500 | 60,819 | 482 | 0 | 0 | 441 | 1,159 ms | 478 | yes |
+| split 1 | 1,500 | 40,208 | 927 | 4,784 | 0 | 16,996 | 2,074 ms | 675 | yes |
+| split 2 | 1,500 | 37,937 | 869 | 4,537 | 0 | 19,772 | 2,159 ms | 734 | yes |
+| split 3 | 1,500 | 33,530 | 742 | 3,846 | 0 | 21,729 | 3,363 ms | 712 | yes |
+| **million** | 500 | 1,091,705 | 454 | 75,410 | 0 | 10,822 | 3,312 ms | 453 | yes |
+
+* **1,091,705 webhooks were accepted, and none was lost or done twice by the receiver.** Not the totals were compared, but the ids: those k6 got a `202` for, those in Postgres, those marked as delivered, and those the receiver has done. SHA-256 of the sorted ids: `8bb35a9fc257efd6…`.
+* The receiver did not get any of them again after it had accepted it. At-least-once delivery allows that; it did not happen in this run. The 1,150,432 attempts include the retries after the errors on purpose.
+* **6 % of the requests were refused**: 75,410 answers with `503`, nothing stored. 500 per second was a little more than this machine could take while its other work went on. A sender that repeats loses nothing. GitHub does not repeat by itself.
+* **454 per second, not 1,000.** The sending took 40.1 minutes. The worst of the three short runs accepted 435 per second; that is the number to expect here, not the best one.
+* It did not matter much how full the tables were: 451 per second in the first quarter, 435 in the last one (whole minutes).
+* From arrival to delivery: 2.14 s for half of them, 6.93 s for 95 %, 39 s for the slowest. 0 were still waiting when the sending ended.
+* Separately (*split*, worst of three): receiving 742 per second with the workers stopped and 1,500 offered (about one in ten was refused), forwarding 675 per second with nothing arriving.
+* CPU per webhook: 10.3 ms in total, of it Postgres 2.41, API 3.52, workers 2.56.
+
+**A first attempt was stopped.** After 15 minutes it had accepted 408,793 webhooks, 453 per second. With what was refused and what k6 could not send, it would have ended below a million. The run above was started again from zero with more time (`EXTRA=20`). The stopped one was not compared.
+
+**How the rate was chosen.** One minute each at 600, 800, 1,000 and 1,200 offered per second gave 552, 615, 712 and 606 accepted, with 0, 2,545, 4,776 and 13,635 refusals ([raw output](../loadtest/results/million/find.txt)). More offers brought mostly more refusals, so the long run was made with 500.
+
+**The machine.** A shared virtual one (18 vCPU, AMD EPYC 2.0 GHz) that was busy with other work all the time: during the million, some process was waiting for a CPU 74 % of the time. The load generator and the receiver ran on the same machine. What the same code does on a machine of its own is not measured.
+
+## The benchmark
+
 `loadtest/run.sh` (about 10 minutes, only Docker and Python) starts its own stack with a fixed CPU budget, sends signed webhooks with k6 and
 reads the results from Prometheus and the API. Budget: 2 API and 2 worker processes with 1 CPU each, Postgres 2 CPU, Redis, nginx and the receiver 1 CPU each. The receiver
 answers 5 % of the requests with an error, so retries are part of every run.

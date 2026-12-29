@@ -125,7 +125,16 @@ Every technology here has a page that says which problem it solves, what was rej
 
 Every number has a command, a commit and raw output in this repository. The machine is shared and was busy with other work, so read the speeds as "at least this".
 
-The run with a million webhooks is going on right now; its numbers come with the next commit.
+**A million, compared id by id.** 1,091,705 different webhooks were accepted in 40 minutes. The same 1,091,705 ids are in Postgres, delivered, and done exactly once by the receiver, although 5 % of the deliveries failed on purpose.
+
+| | worst of three short runs | the million |
+|---|---:|---:|
+| accepted per second, while forwarding too | 435 | 454 |
+| 95 % answered within | 2,924 ms | 3,312 ms |
+| refused with `503`, nothing stored; the sender has to try again | 2,152 (4 %) | 75,410 (6 %) |
+| lost | 0 | 0 |
+
+**The goal of 1,000 per second was not reached.** Four API processes, four workers and four CPUs for Postgres, on a shared machine where something was waiting for a CPU 74 % of the time. Only receiving: 742 per second; only forwarding: 675 (worst of three). [All runs and how to repeat them](docs/load-test.md)
 
 **Broken on purpose.** `make drill-all` kills workers and the API, stops Redis, the database, the destination and the bus, and sends ten times the load. Eleven of eleven drills pass, and each compares ids, not totals. [What they do and what they found](docs/drills.md). One of them found that the event bus lost events it had confirmed: [postmortem](docs/postmortem-bus.md).
 
