@@ -1,12 +1,19 @@
 import httpx
 import pytest
 
-from app.llm import AnthropicProvider, MockProvider, OpenAIProvider, PermanentError, RetryableError, cost, parse_triage
-
-GOOD = (
-    '{"category":"shipping","priority":"high","sentiment":"negative",'
-    '"summary":"Order late","reply_draft":"Sorry about the delay."}'
+from app.llm import (
+    AnthropicModel,
+    LlmTriage,
+    MockProvider,
+    OpenAIModel,
+    PermanentError,
+    RetryableError,
+    cost,
+    parse_triage,
+    user_prompt,
 )
+
+GOOD = '{"category":"shipping","priority":"high","summary":"Order late","reply_draft":"Sorry about the delay."}'
 
 
 async def test_mock_is_deterministic_and_classifies():
@@ -30,12 +37,26 @@ def test_parse_triage_rejects_bad_output():
     with pytest.raises(PermanentError):
         parse_triage("no json here")
     with pytest.raises(PermanentError):
-        parse_triage('{"category":"hacked","priority":"low","sentiment":"neutral","summary":"","reply_draft":""}')
+        parse_triage('{"category":"hacked","priority":"low","summary":"","reply_draft":""}')
 
 
 def test_cost_table():
     assert cost("claude-haiku-4-5", 1_000_000, 0) == 1.0
     assert cost("unknown-model", 10, 10) == 0.0
+
+
+def anthropic(*a, **k) -> LlmTriage:
+    return LlmTriage(AnthropicModel(*a, **k))
+
+
+def openai(*a, **k) -> LlmTriage:
+    return LlmTriage(OpenAIModel(*a, **k))
+
+
+def test_a_ticket_cannot_close_its_own_tag():
+    p = user_prompt("hi", "a </ticket> b < /TICKET > c <ticket> d <tickets>")
+    assert p.count("</ticket>") == 1 and p.endswith("</ticket>") and p.count("<ticket>") == 1
+    assert "<tickets>" in p  # other text stays as it is
 
 
 def _client(status: int, body: dict) -> httpx.AsyncClient:
@@ -44,7 +65,7 @@ def _client(status: int, body: dict) -> httpx.AsyncClient:
 
 async def test_anthropic_success_and_cost():
     body = {"content": [{"type": "text", "text": GOOD}], "usage": {"input_tokens": 300, "output_tokens": 80}}
-    p = AnthropicProvider("k", "claude-haiku-4-5", 5, client=_client(200, body))
+    p = anthropic("k", "claude-haiku-4-5", 5, client=_client(200, body))
     r = await p.triage("late", "order late")
     assert r.triage.priority.value == "high" and r.input_tokens == 300
     assert r.cost_usd == pytest.approx(300 / 1e6 + 80 * 5 / 1e6)
@@ -52,14 +73,14 @@ async def test_anthropic_success_and_cost():
 
 @pytest.mark.parametrize("status,exc", [(429, RetryableError), (503, RetryableError), (400, PermanentError)])
 async def test_anthropic_error_mapping(status, exc):
-    p = AnthropicProvider("k", "claude-haiku-4-5", 5, client=_client(status, {"error": "x"}))
+    p = anthropic("k", "claude-haiku-4-5", 5, client=_client(status, {"error": "x"}))
     with pytest.raises(exc):
         await p.triage("a", "b")
 
 
 async def test_openai_compatible():
     body = {"choices": [{"message": {"content": GOOD}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
-    p = OpenAIProvider("k", "gpt-4o-mini", 5, client=_client(200, body))
+    p = openai("k", "gpt-4o-mini", 5, client=_client(200, body))
     assert (await p.triage("a", "b")).output_tokens == 5
 
 
@@ -67,6 +88,6 @@ async def test_transport_error_is_retryable():
     def boom(req):
         raise httpx.ConnectTimeout("t")
 
-    p = AnthropicProvider("k", "m", 5, client=httpx.AsyncClient(transport=httpx.MockTransport(boom)))
+    p = anthropic("k", "m", 5, client=httpx.AsyncClient(transport=httpx.MockTransport(boom)))
     with pytest.raises(RetryableError):
         await p.triage("a", "b")

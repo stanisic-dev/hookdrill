@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     bus_poll_s: float = 0.2
 
     llm_provider: str = Field(default="mock", description="mock | anthropic | openai")
-    llm_model: str = "claude-haiku-4-5"
+    llm_model: str = "claude-haiku-5-5"
     llm_api_key: str = ""
     llm_base_url: str = ""
     mock_latency_ms: int = 40

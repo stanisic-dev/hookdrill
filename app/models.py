@@ -34,18 +34,11 @@ class Priority(StrEnum):
     urgent = "urgent"
 
 
-class Sentiment(StrEnum):
-    negative = "negative"
-    neutral = "neutral"
-    positive = "positive"
-
-
 class Triage(BaseModel):
     """What the model must return. Anything that does not validate is treated as a permanent failure."""
 
     category: Category
     priority: Priority
-    sentiment: Sentiment
     summary: str = Field(max_length=400)
     reply_draft: str = Field(max_length=2_000)
 
