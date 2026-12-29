@@ -9,3 +9,7 @@ __pycache__/
 build/
 loadtest/results/*-k6.txt
 loadtest/results/*-ids.log
+node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/

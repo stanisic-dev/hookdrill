@@ -1,3 +1,11 @@
+# The screen is built here and only its static files go into the image: no Node in production.
+FROM node:22-slim AS ui
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui ./
+RUN npm run build
+
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv
@@ -7,7 +15,9 @@ RUN pip install --require-hashes -r requirements.lock
 COPY pyproject.toml README.md ./
 COPY app ./app
 RUN pip install --no-deps . && useradd --system --uid 10001 surge
+COPY --from=ui /ui/dist ./ui/dist
 USER surge
 EXPOSE 8000 9100
 # API by default, one process per container; the worker service overrides the command.
-CMD ["uvicorn", "app.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-keep-alive", "75"]
+CMD ["uvicorn", "app.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--timeout-keep-alive", "75", \
+     "--ws-ping-interval", "10", "--ws-ping-timeout", "10", "--ws-max-size", "65536"]

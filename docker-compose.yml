@@ -1,4 +1,4 @@
-# make up          Surge on http://localhost:8000 (API docs: /docs), test receiver on :9000
+# make up          Surge on http://localhost:8000 (screen: /, API docs: /docs), test receiver on :9000
 # make monitoring  the same plus Grafana :3000, Prometheus :9090, Jaeger :16686
 # Every port is bound to 127.0.0.1: nothing here is reachable from outside this machine.
 x-app-env: &app-env
@@ -12,6 +12,10 @@ x-app-env: &app-env
   SURGE_LLM_PROVIDER: ${SURGE_LLM_PROVIDER:-mock}
   SURGE_LLM_MODEL: ${SURGE_LLM_MODEL:-claude-haiku-4-5}
   SURGE_LLM_API_KEY: ${SURGE_LLM_API_KEY:-}
+  # "Break something" on the Live page: faults for the test receiver, and one that kills a worker. Set to false
+  # as soon as real webhooks go through this installation.
+  SURGE_LAB: ${SURGE_LAB:-true}
+  SURGE_LAB_RECEIVER_SECRET: ${RECEIVER_SECRET:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   OTEL_TRACES_SAMPLER: parentbased_traceidratio
   OTEL_TRACES_SAMPLER_ARG: "0.1"
@@ -52,6 +56,7 @@ services:
     command: ["surge-worker"]
     environment: *app-env
     extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped # a worker that dies comes back; its deliveries are taken over by the others meanwhile
     stop_grace_period: 50s # longer than SURGE_LEASE_S, so running deliveries can finish
     depends_on:
       api: { condition: service_healthy }
@@ -74,7 +79,7 @@ services:
   prometheus:
     profiles: [monitoring]
     image: prom/prometheus:v2.54.1
-    volumes: ["./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    volumes: ["./deploy/prometheus:/etc/prometheus:ro"]
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
 
   grafana:

@@ -10,3 +10,8 @@ tests
 *.egg-info
 docs
 drills
+ui/node_modules
+ui/dist
+ui/e2e
+ui/test-results
+ui/playwright-report

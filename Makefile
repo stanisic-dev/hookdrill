@@ -1,7 +1,8 @@
-.PHONY: help setup up demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci
+.PHONY: help setup up demo simulate drill-all down clean monitoring dev lint unit integration test audit image openapi ci \
+        ui-install ui ui-dev alerts e2e e2e-down
 
 help:            ## this list
-	@grep -E '^[a-z-]+: .*##|^[a-z-]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
+	@grep -E '^[a-z0-9-]+: .*##|^[a-z0-9-]+:  +##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
 
 setup:           ## create .env with random secrets
 	@./scripts/setup.sh
@@ -58,4 +59,29 @@ image:           ## build the image
 openapi:         ## regenerate openapi.json
 	python -m app.openapi
 
-ci: lint test audit image ## everything CI does
+alerts:          ## alert rules: valid, and each fires when it should (Docker)
+	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 check rules rules.yml
+	docker run --rm -v ./deploy/prometheus:/p:ro -w /p --entrypoint promtool prom/prometheus:v2.54.1 test rules rules.test.yml
+
+# The screen (ui/). Needs Node 22; not needed to run Surge, the image builds it.
+ui-install:
+	cd ui && npm ci --no-audit --no-fund
+
+ui: ui-install   ## screen: style, types, API types up to date, unit tests, build, known vulnerabilities
+	cd ui && npm run lint && npm test && npm run build && npm audit --audit-level=high
+	cd ui && npm run -s types && git diff --exit-code src/api-types.ts
+
+ui-dev: ui-install ## screen with hot reload on :5173, with the data of a running Surge
+	cd ui && npm run dev
+
+# Two API replicas behind nginx. The tests kill one of them, so they get their own project and data.
+E2E = SURGE_PORT=18080 RECEIVER_PORT=19080 docker compose -p surge-e2e -f docker-compose.yml -f ui/e2e/compose.yml
+e2e: setup ui-install ## screen in a real browser, against the running product
+	cd ui && npx playwright install chromium
+	$(E2E) up -d --build --wait
+	cd ui && SURGE_URL=http://localhost:18080 SURGE_PROJECT=surge-e2e npm run e2e
+
+e2e-down:
+	$(E2E) down -v
+
+ci: lint test audit alerts ui image ## everything CI does
