@@ -78,6 +78,8 @@ spec:
           args:
             - redpanda start
             - --mode=dev-container
+            - --unsafe-bypass-fsync=false # confirmed = on disk, see docker-compose.yml
+            - --set redpanda.write_caching_default=false
             - --smp=1
             - --memory=512M
             - --kafka-addr=PLAINTEXT://0.0.0.0:9092

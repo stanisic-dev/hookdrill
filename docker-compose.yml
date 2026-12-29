@@ -85,6 +85,10 @@ services:
     command:
       - redpanda start
       - --mode=dev-container
+      # This mode confirms events that are only in memory. After a crash they are gone, although the relay has already
+      # deleted them from the outbox. With these two lines "confirmed" means "on disk" again.
+      - --unsafe-bypass-fsync=false
+      - --set redpanda.write_caching_default=false
       - --smp=1
       - --memory=512M
       - --kafka-addr=PLAINTEXT://0.0.0.0:9092
