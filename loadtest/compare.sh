@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Before and after on the same CPU budget: loadtest/compare.sh OLD_COMMIT NEW_COMMIT [RATE] [ROUNDS]
 # Runs old, new, and new with PgBouncer in turn (30 s each), so other work on a shared machine disturbs all of them alike.
+# PGBOUNCER=0 leaves the third one out. CPU per webhook says more than speed when other work runs on the machine.
 # Each run starts with an empty database. Output: one JSON line per run, then the medians. About 90 seconds per run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,13 +29,13 @@ run() {  # name commit [extra compose file]
   stop
   ( cd "$W/$2"; "${dc[@]}" up -d --build --wait "${services[@]}" >"$W/up.log" 2>&1 ) || { tail -20 "$W/up.log" >&2; exit 1; }
   docker run --rm --network "${P}_default" curlimages/curl:8.10.1 -fsS -X POST "http://receiver:9000/fail?rate=0.05" >/dev/null
-  local before; before=$(postgres_cpu)
+  local before; before=$(cpu)
   docker run --rm --network "${P}_default" -v "$PWD/loadtest:/lt:ro" -v "$W/out:/out" -e BASE=http://lb:8080 \
     -e API_KEY="$SURGE_BOOTSTRAP_API_KEY" -e RECEIVER_SECRET="$RECEIVER_SECRET" -e RUN="c$(date +%s)" -e RATE="$RATE" \
     -e DURATION=30s -e MAX_REFUSED=1 -e P95_MS=60000 \
     grafana/k6:0.54.0 run --quiet --summary-export /out/k6.json /lt/k6.js >"$W/k6.log" 2>&1 \
     || [ $? = 99 ] || { tail -20 "$W/k6.log" >&2; exit 1; }   # 99 = a limit was crossed, the numbers are still good
-  python3 - "$1" "$2" "$W/out/k6.json" "$before" "$(postgres_cpu)" "$(head -1 /proc/pressure/cpu)" <<'PY' | tee -a "$W/runs"
+  python3 - "$1" "$2" "$W/out/k6.json" "$before" "$(cpu)" "$(head -1 /proc/pressure/cpu)" <<'PY' | tee -a "$W/runs"
 import json, sys
 name, commit, path, before, after, pressure = sys.argv[1:]
 m = json.load(open(path))["metrics"]
@@ -43,21 +44,31 @@ seconds = m["iterations"]["count"] / m["iterations"]["rate"]
 print(json.dumps({
     "run": name, "commit": commit, "accepted_per_s": round(n("accepted_202") / seconds), "p50_ms": round(m["accepted_ms"]["med"]),
     "p95_ms": round(m["accepted_ms"]["p(95)"]), "refused": n("refused_503"), "errors": n("unexpected_errors"),
-    "not_sent": n("dropped_iterations"), "postgres_cpu_ms_per_webhook": round((int(after) - int(before)) / 1000 / n("accepted_202"), 2),
+    "not_sent": n("dropped_iterations"), **{f"{k}_cpu_ms_per_webhook": round((v - json.loads(before)[k]) / 1000 / n("accepted_202"), 2) for k, v in json.loads(after).items()},
     "host_cpu_pressure": pressure.split("avg60=")[1].split()[0]}))
 PY
 }
-postgres_cpu() { docker exec "$P-postgres-1" awk '/^usage_usec/{print $2}' /sys/fs/cgroup/cpu.stat; }
+cpu() {  # microseconds used so far, all containers of a service together
+  local s c n out=""
+  for s in postgres redis api worker; do
+    n=0
+    for c in $(docker ps -q --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=$s"); do
+      n=$((n + $(docker exec "$c" awk '/^usage_usec/{print $2}' /sys/fs/cgroup/cpu.stat)))
+    done
+    out="$out, \"$s\": $n"
+  done
+  echo "{${out#, }}"
+}
 
 for _ in $(seq "$ROUNDS"); do
   run old "$OLD"
   run new "$NEW"
-  run new+pgbouncer "$NEW" loadtest/compose.pgbouncer.yml
+  [ "${PGBOUNCER:-1}" = 0 ] || run new+pgbouncer "$NEW" loadtest/compose.pgbouncer.yml
 done
 python3 - "$W/runs" <<'PY'
 import json, statistics, sys
 runs = [json.loads(line) for line in open(sys.argv[1])]
 for name in dict.fromkeys(r["run"] for r in runs):
     mine = [r for r in runs if r["run"] == name]
-    print(f"median {name}: " + ", ".join(f"{k} {statistics.median(r[k] for r in mine):g}" for k in ("accepted_per_s", "p50_ms", "p95_ms", "postgres_cpu_ms_per_webhook")))
+    print(f"median {name}: " + ", ".join(f"{k} {statistics.median(r[k] for r in mine):g}" for k in ("accepted_per_s", "p50_ms", "p95_ms", *(k for k in mine[0] if "_cpu_ms_" in k))))
 PY
